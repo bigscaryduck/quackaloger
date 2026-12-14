@@ -151,6 +151,10 @@ def test_review_shows_original_files_and_tag_modal(client, env, fake_audible):  
     page = client.get(f"/libraries/{lib.id}?tab=review")
     assert ">Original<" in page.text and "Goes to" not in page.text
     assert "Book Orbit setup" in page.text and "Swap the order" in page.text
+    assert client.post(f"/libraries/{lib.id}/hide-tip", follow_redirects=False).status_code == 303
+    assert "Book Orbit setup" not in client.get(f"/libraries/{lib.id}?tab=review").text
+    with session_scope() as s:
+        assert s.get(Library, lib.id).options["ui_tip_hidden"] is True
     assert item.source_rel in page.text
     assert f'hx-get="/items/{item.id}/original"' in page.text
 
