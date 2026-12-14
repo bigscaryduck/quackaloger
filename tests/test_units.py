@@ -149,3 +149,16 @@ def test_access_log_hides_polling_requests():
     assert not f.filter(rec("/activity/live"))
     assert not f.filter(rec("/healthz"))
     assert f.filter(rec("/libraries/1"))
+
+
+def test_opf_subtitle_for_both_apps_and_no_cover_without_file():
+    from quackaloger.verticals.audiobooks.sidecars import build_opf
+
+    opf = build_opf({"title": "A & B", "subtitle": 'The "Sub"', "series": "S", "sequence": "2"}).decode()
+    assert '<meta name="calibre:subtitle" content="The &quot;Sub&quot;"/>' in opf
+    assert '<meta name="bookorbit:subtitle" content="The &quot;Sub&quot;"/>' in opf
+    assert "<dc:title>A &amp; B</dc:title>" in opf
+    assert "<manifest>" not in opf and 'name="cover"' not in opf
+    import xml.dom.minidom
+
+    xml.dom.minidom.parseString(build_opf({"title": "T"}, "cover.png"))

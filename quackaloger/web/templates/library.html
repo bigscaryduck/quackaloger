@@ -33,6 +33,11 @@
 <div class="callout" style="margin-bottom:14px">{% include "icons/alert.svg" %}<div><b>Add your ComicVine API key</b>
   Without it comics are organized by file name only. Add it in <a class="link" href="/settings">Settings</a>, then scan again.</div></div>
 {% endif %}
+{% if vertical.id == 'audiobooks' and lib.preset == 'bookorbit' and (lib.options or {}).get('write_opf', True) %}
+<details class="callout" style="margin-bottom:14px">{% include "icons/alert.svg" %}<div><summary><b>Book Orbit setup: read metadata.opf first</b></summary>
+  Series, book numbers and narrators are in the metadata.opf next to each book. Book Orbit uses tags in the audio file by default and then ignores metadata.opf, so books whose files lack series tags show up without a series.
+  In Book Orbit, open this library's settings, find <b>Book details come from</b>, press <b>Swap the order</b> so <b>metadata.opf file</b> is first, and save. Book Orbit rescans the whole library after that change. If some books still have no series, select them and use <b>Refresh metadata</b>.</div></details>
+{% endif %}
 <nav class="tabs">
   {% for key, label in tabs %}
   <a class="tab {{ key }} {{ 'active' if tab == key }}" href="/libraries/{{ lib.id }}?tab={{ key }}">

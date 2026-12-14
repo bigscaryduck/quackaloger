@@ -158,8 +158,10 @@ class AudiobooksVertical:
                 tagline="Author / Series 01 - Title, plus metadata.opf",
                 description=(
                     "One folder per book under its author, which is what Book Orbit's Folder as Book mode wants. "
-                    "Series and number come from metadata.opf, so put \"metadata.opf file\" first in the "
-                    "library's metadata sources. Book numbers are zero padded so they sort."
+                    "Series and number come from metadata.opf. Book Orbit reads tags in the audio file first "
+                    "by default and then ignores metadata.opf, so in the Book Orbit library's settings set "
+                    "\"Book details come from\" to \"metadata.opf file\" first. Book numbers are zero padded "
+                    "so they sort."
                 ),
                 defaults={"pattern": ORBIT_PATTERN, **COMMON_DEFAULTS},
                 tokens=TOKENS,
@@ -400,6 +402,7 @@ class AudiobooksVertical:
         folder = naming.render(pattern, self.template_values(meta), TOKENS)
         planned: list[PlannedFile] = []
         used: set[str] = set()
+        cover_name = ""
         for f in sorted(files, key=lambda f: f.position):
             name = PurePosixPath(f.rel_path).name
             if f.role == "media":
@@ -409,6 +412,7 @@ class AudiobooksVertical:
                 if not options.get("link_cover", True):
                     continue
                 dest = f"{folder}/cover{PurePosixPath(name).suffix.lower()}"
+                cover_name = cover_name or PurePosixPath(dest).name
             elif f.role == "extra":
                 if not options.get("include_extras", True):
                     continue
@@ -420,7 +424,7 @@ class AudiobooksVertical:
             used.add(dest)
             planned.append(PlannedFile(dest_rel=dest, src_rel=f.rel_path))
         if options.get("write_opf", True):
-            planned.append(PlannedFile(dest_rel=f"{folder}/metadata.opf", content=sidecars.build_opf(meta)))
+            planned.append(PlannedFile(dest_rel=f"{folder}/metadata.opf", content=sidecars.build_opf(meta, cover_name)))
         return Placement(folder_rel=folder, files=planned)
 
 
