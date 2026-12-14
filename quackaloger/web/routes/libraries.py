@@ -105,6 +105,8 @@ def _apply(session: Session, lib: Library, v: dict) -> None:
     opts = dict(vertical.preset(v["preset"]).defaults)
     opts.update(v["vertical_options"])
     opts.update({"pattern": v["pattern"], "on_source_removed": v["on_source_removed"] or "keep"})
+    # UI state (dismissed hints) isn't on the form; keep it across saves.
+    opts.update({k: val for k, val in (lib.options or {}).items() if k.startswith("ui_")})
     lib.options = opts
 
 
@@ -209,6 +211,16 @@ def delete_library(lib_id: int, remove_files: str = Form(""), session: Session =
     msg = f"Deleted {name}." + (f" Removed {removed} linked files; your downloads were not touched." if remove_files == "on" else
                                 " The library folder was left as it is.")
     return redirect("/", msg)
+
+
+@router.post("/{lib_id}/hide-tip")
+def hide_tip(lib_id: int, session: Session = Depends(get_session)):
+    """Remember that the user is done with this library's setup hint."""
+    lib = _lib(session, lib_id)
+    lib.options = {**(lib.options or {}), "ui_tip_hidden": True}
+    session.add(lib)
+    session.commit()
+    return redirect(f"/libraries/{lib.id}", "Hint hidden. It's also in the README if you need it again.")
 
 
 @router.post("/{lib_id}/sync")
