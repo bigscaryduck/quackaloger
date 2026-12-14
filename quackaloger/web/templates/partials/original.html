@@ -1,0 +1,39 @@
+{# Modal body: what is on disk for one item, and what Quackaloger read from it. #}
+<div class="modal-head">
+  <div style="min-width:0">
+    <h3>Original files</h3>
+    <div class="mono small muted orig-path">{{ root }}/{{ item.source_rel }}</div>
+  </div>
+  <button type="button" class="btn btn-ghost btn-sm icon-btn" data-close-modal aria-label="Close">{% include "icons/x.svg" %}</button>
+</div>
+<div class="modal-scroll">
+  <section class="modal-section">
+    <h4>What Quackaloger read from these files</h4>
+    <dl class="tagkv">
+      {% for label, value in detected %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}
+    </dl>
+  </section>
+
+  <section class="modal-section">
+    <h4>{{ files | length }} file{{ 's' if files | length != 1 }}{% if more %} <span class="faint">(showing the first {{ files | length }} of {{ files | length + more }})</span>{% endif %}</h4>
+    {% for f in files %}
+    <details class="file-tags" {{ 'open' if loop.first }}>
+      <summary>
+        <span class="mono">{{ f.rel }}</span>
+        <span class="faint small nowrap">{{ f.role }}{% if f.duration %} · {{ f.duration | duration }}{% endif %} · {{ f.size | size }}</span>
+      </summary>
+      {% if f.details is none %}
+        <p class="faint small">No tags for this kind of file.</p>
+      {% else %}
+        {% if f.details.error %}<p class="error-text small">{{ f.details.error }}</p>{% endif %}
+        {% if f.details.info %}
+        <dl class="tagkv tagkv-info">{% for k, v in f.details.info.items() %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}</dl>
+        {% endif %}
+        {% if f.details.tags %}
+        <dl class="tagkv">{% for k, v in f.details.tags %}<dt class="mono">{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}</dl>
+        {% elif not f.details.error %}<p class="faint small">This file has no tags.</p>{% endif %}
+      {% endif %}
+    </details>
+    {% endfor %}
+  </section>
+</div>

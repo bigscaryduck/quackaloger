@@ -294,3 +294,49 @@ def _placeholder_svg(title: str) -> str:
             f'<rect width="100" height="100" fill="hsl({hue},35%,28%)"/>'
             f'<text x="50" y="58" font-family="system-ui,sans-serif" font-size="34" font-weight="600" '
             f'fill="hsl({hue},60%,85%)" text-anchor="middle">{initials}</text></svg>')
+
+
+MAX_ORIGINAL_FILES = 40
+
+
+@router.get("/{item_id}/original")
+def original(request: Request, item_id: int, session: Session = Depends(get_session)):
+    """Modal: the item's source files with their raw tags, and what was parsed from them."""
+    item = _item(session, item_id)
+    source = session.get(Source, item.source_id)
+    vertical = get_vertical(item.vertical)
+    root = Path(source.path) if source else Path("/")
+    det = item.detected or {}
+
+    detected: list[tuple[str, str]] = []
+    for f in vertical.fields():
+        value = vertical.format_field(f.name, det.get(f.name))
+        if value and f.kind != "textarea":
+            detected.append((f.label, value))
+    hints = det.get("source_hints") or {}
+    hint_text = ", ".join(f"{k}: {vertical.format_field(k, v)}" for k, v in hints.items()
+                          if v and k != "raw")
+    if hint_text:
+        detected.append(("From folder and file names", hint_text))
+    if det.get("discs"):
+        detected.append(("Disc folders", str(det["discs"])))
+    if det.get("incomplete"):
+        detected.append(("Download", "Still has partial files"))
+    if not detected:
+        detected.append(("Nothing", "No tags or useful names were found."))
+
+    all_files = views.item_files(session, item)
+    shown = all_files[:MAX_ORIGINAL_FILES]
+    files = []
+    for f in shown:
+        path = root / f.rel_path
+        details = None
+        if f.role == "media":
+            details = vertical.file_details(str(path)) if path.is_file() else {
+                "info": {}, "tags": [], "error": "File is no longer there."}
+        files.append({"rel": f.rel_path, "role": f.role, "size": f.size, "duration": f.duration_s,
+                      "details": details})
+    return render(request, "partials/original.html", {
+        "item": item, "root": str(root), "detected": detected, "files": files,
+        "more": len(all_files) - len(shown),
+    })
