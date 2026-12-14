@@ -21,7 +21,7 @@ def activity(request: Request, session: Session = Depends(get_session)):
 @router.get("/live")
 def live(request: Request, session: Session = Depends(get_session)):
     """Polled by the job bar in the page header."""
-    return render(request, "partials/jobbar.html", {"jobs": views.active_jobs(session),
+    return render(request, "partials/jobbar.html", {"active_jobs": views.active_jobs(session),
                                                         "last_job_done": views.last_finished_job(session)})
 
 

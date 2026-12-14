@@ -185,10 +185,14 @@ class AudiobooksVertical:
             if c:
                 found[c.external_id] = c
         if not found or not asin:
+            seq = local.get("sequence")
             for q in ident.queries(local):
-                for c in audible.search(**q, limit=8):
+                for c in audible.search(**q, limit=10):
                     found.setdefault(c.external_id, c)
-                if len(found) >= 12:
+                # Enough to rank, unless we know the book number and haven't seen it yet.
+                have_volume = not seq or any(ident.same_sequence(seq, c.data.get("sequence"))
+                                             for c in found.values() if c.data.get("sequence"))
+                if len(found) >= 12 and have_volume:
                     break
         return self._rank(local, list(found.values()))
 

@@ -89,6 +89,14 @@ def test_create_library_scan_review_and_fix(client, env, fake_audible):  # noqa:
                     follow_redirects=False)
     assert r.status_code == 303
 
+    # Bulk "look up again" queues an identify job for the whole tab.
+    r = client.post(f"/libraries/{lib.id}/bulk", data={"action": "reidentify", "all_in_tab": "1", "tab": "library"},
+                    follow_redirects=False)
+    assert r.status_code == 303
+    with session_scope() as s:
+        from quackaloger.models import Job
+        assert s.exec(select(Job).where(Job.kind == "identify")).first() is not None
+
     for url in ("/", "/sources", "/activity", "/settings", f"/libraries/{lib.id}/settings", "/libraries/new",
                 "/activity/live", "/healthz"):
         assert client.get(url).status_code == 200, url

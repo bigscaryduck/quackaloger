@@ -187,7 +187,7 @@ def reidentify(request: Request, item_id: int, session: Session = Depends(get_se
         session.add(item)
         session.commit()
     jobs.submit_identify([item.id], f"Re-identify: {item.title}")
-    return redirect(f"/items/{item.id}", "Looking it up again. Refresh in a few seconds.")
+    return redirect(f"/items/{item.id}", "Looking it up again. This page updates when it's done.")
 
 
 @router.get("/{item_id}/cover")

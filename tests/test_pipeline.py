@@ -150,3 +150,65 @@ def test_refuses_to_overwrite_foreign_files(env, fake_audible):
         e = s.exec(select(LibraryEntry).where(LibraryEntry.item_id == fe.id, LibraryEntry.library_id == abs_id)).one()
         assert e.sync_state == SyncState.ERROR and "not made by Quackaloger" in e.sync_error
     assert (book / "01 - Chapter 1.mp3").read_bytes() == b"user's own file"
+
+
+def _volume(n: int, minutes: int) -> MatchCandidate:
+    return MatchCandidate(provider="audible", external_id=f"B0RANDID{n:02d}", cover_url="", data={
+        "asin": f"B0RANDID{n:02d}", "title": f"The Legend of Randidly Ghosthound {n}",
+        "subtitle": f"The Legend of Randidly Ghosthound, Book {n}", "authors": ["Noret Flood", "puddles4263"],
+        "narrators": ["MacLeod Andrews"], "series": "The Legend of Randidly Ghosthound", "sequence": str(n),
+        "runtime_min": minutes})
+
+
+def test_numbered_files_in_one_folder_match_their_own_volume(env, monkeypatch):
+    """Regression: 13 books named "... - Book 001.m4b" .. "Book 013.m4b" all matched Book 10.
+
+    A plain title search returns the popular volumes (1, 10, 11, 15) and not the
+    one we have, so every file picked the same wrong book.
+    """
+    from tests.audio import make_mp3
+
+    folder = env["downloads"] / "The Legend of the Randidly Ghosthound - Noret Flood, puddles4263 - MacLeod Andrews"
+    for n in (1, 6, 10):
+        make_mp3(folder / f"The Legend of Randidly Ghosthound - Book {n:03d}.mp3",
+                 album="The Legend of Randidly Ghosthound", artist="Noret Flood")
+    popular = [_volume(10, 0), _volume(15, 0), _volume(1, 0), _volume(11, 0)]
+    queries: list[dict] = []
+
+    def search(self, title="", author="", keywords="", limit=10):
+        queries.append({"title": title, "keywords": keywords})
+        text = (keywords or title).lower()
+        for n in (6, 10, 1):
+            if text.endswith(f" {n}"):
+                return [_volume(n, 0)]
+        return [MatchCandidate(**{**c.__dict__, "data": dict(c.data)}) for c in popular]
+
+    monkeypatch.setattr(providers.AudibleProvider, "search", search)
+    monkeypatch.setattr(providers.AudibleProvider, "get", lambda self, asin: None)
+    monkeypatch.setattr(providers.AudnexusProvider, "get", lambda self, asin: None)
+
+    with session_scope() as s:
+        src = Source(name="Downloads", path=str(env["downloads"]))
+        s.add(src)
+        s.commit()
+        pipeline.process_source(s, s.get(Source, src.id))
+        items = s.exec(select(Item).where(Item.source_id == src.id)).all()
+        by_seq = {i.detected.get("sequence"): i for i in items}
+
+    assert set(by_seq) == {"1", "6", "10"}
+    for seq, item in by_seq.items():
+        assert item.match_id == f"B0RANDID{int(seq):02d}", (seq, item.match_id)
+    assert any(q["keywords"].endswith(" 6") for q in queries)
+
+
+def test_wrong_book_number_is_never_auto_matched():
+    from quackaloger.verticals.audiobooks.identify import SEQUENCE_MISMATCH_CAP, score
+
+    local = {"title": "The Legend of Randidly Ghosthound", "authors": ["Noret Flood"],
+             "narrators": ["MacLeod Andrews"], "sequence": "6", "duration_s": 26 * 3600}
+    wrong = _volume(10, 26 * 60 + 36)  # same author, narrator, series and a similar length
+    s, why = score(local, wrong)
+    assert s <= SEQUENCE_MISMATCH_CAP < 0.5
+    assert "book number differs (#6 vs #10)" in why
+    right, _ = score(local, _volume(6, 26 * 60 + 5))
+    assert right > 0.9
