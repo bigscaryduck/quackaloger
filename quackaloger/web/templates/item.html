@@ -3,6 +3,7 @@
 {% block title %}{{ display.title }}{% endblock %}
 {% set back = request.query_params.get('back') %}
 {% block content %}
+<div id="item-live" data-live>
 <div class="crumbs">
   {% if back %}<a href="{{ back }}">{% include "icons/back.svg" %}Back to list</a>{% else %}<a href="/">{% include "icons/back.svg" %}Overview</a>{% endif %}
 </div>
@@ -150,5 +151,6 @@
     </section>
     {% endif %}
   </div>
+</div>
 </div>
 {% endblock %}

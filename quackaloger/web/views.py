@@ -140,5 +140,11 @@ def active_jobs(session: Session) -> list[Job]:
     return list(session.exec(select(Job).where(Job.status.in_(["queued", "running"])).order_by(Job.id)).all())
 
 
+def last_finished_job(session: Session) -> int:
+    """Id of the newest finished job. The page compares it between polls to know
+    when work it may be showing has completed."""
+    return session.exec(select(func.max(Job.id)).where(Job.status.in_(["done", "failed"]))).one() or 0
+
+
 def item_files(session: Session, item: Item) -> list[ItemFile]:
     return list(session.exec(select(ItemFile).where(ItemFile.item_id == item.id).order_by(ItemFile.position)).all())

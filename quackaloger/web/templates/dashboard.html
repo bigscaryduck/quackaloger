@@ -2,6 +2,7 @@
 {% from "_macros.html" import preset_chip %}
 {% block title %}Overview{% endblock %}
 {% block content %}
+<div id="dash-live" data-live>
 {% if not cards %}
 <section class="card hero">
   <div>
@@ -93,4 +94,5 @@
   </div>
 </div>
 {% endif %}
+</div>
 {% endblock %}

@@ -74,6 +74,51 @@
     if (e.target.name === "item_ids" || e.target.id === "select-all") updateBulk();
   });
 
+  // ---- Live refresh when background work finishes ----------------------------
+  // The job bar polls /activity/live. Each response carries the id of the newest
+  // finished job; when it moves on, re-fetch this page and swap in every
+  // [data-live] region, so scans and lookups show up without a manual reload.
+  // Regions the user is working in (focused, ticked rows, edited fields) are kept.
+  var lastDone = null;
+
+  function busy(el) {
+    if (el.contains(document.activeElement) && document.activeElement !== document.body) return true;
+    if (el.querySelector("input[name=item_ids]:checked")) return true;
+    var fields = el.querySelectorAll("input:not([type=hidden]):not([type=checkbox]):not([type=radio]), textarea");
+    for (var i = 0; i < fields.length; i++) {
+      if (fields[i].value !== fields[i].defaultValue) return true;
+    }
+    return false;
+  }
+
+  function refreshLive() {
+    fetch(window.location.href, { headers: { "Accept": "text/html" }, credentials: "same-origin" })
+      .then(function (r) { return r.ok ? r.text() : null; })
+      .then(function (html) {
+        if (!html) return;
+        var doc = new DOMParser().parseFromString(html, "text/html");
+        document.querySelectorAll("[data-live][id]").forEach(function (el) {
+          var fresh = doc.getElementById(el.id);
+          if (!fresh || busy(el)) return;
+          el.replaceWith(fresh);
+          if (window.htmx) window.htmx.process(fresh);
+        });
+        updateBulk();
+      })
+      .catch(function () {});
+  }
+  window.quackRefreshLive = refreshLive;
+
+  document.addEventListener("htmx:afterSwap", function (e) {
+    if (!e.target || e.target.id !== "jobbar") return;
+    var state = e.target.querySelector("[data-last-job-done]");
+    if (!state) return;
+    var done = parseInt(state.dataset.lastJobDone || "0", 10);
+    if (lastDone === null) lastDone = parseInt(e.target.dataset.lastJobDone || "0", 10);
+    if (done > lastDone) refreshLive();
+    lastDone = done;
+  });
+
   // Keyboard: "/" focuses search.
   document.addEventListener("keydown", function (e) {
     if (e.key === "/" && !/input|textarea|select/i.test(document.activeElement.tagName)) {
