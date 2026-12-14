@@ -421,3 +421,5 @@ dl.kv dd { margin: 0; font-family: var(--mono); font-size: 12.5px; word-break: b
 .file-tags summary::before { content: '▶'; font-size: 9px; color: var(--faint); margin-right: 4px; align-self: center; }
 .file-tags[open] summary::before { content: '▼'; }
 .file-tags summary::-webkit-details-marker { display: none; }
+.stack-sm > * + * { margin-top: 10px; }
+.stack-sm p { margin: 0; }

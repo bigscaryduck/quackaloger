@@ -116,7 +116,11 @@ class Vertical(Protocol):
 
     def fields(self) -> list[FieldSpec]: ...
 
-    def scan(self, source_root: str, progress: ProgressFn | None = None) -> list[ScannedItem]: ...
+    def scan(self, source_root: str, progress: ProgressFn | None = None,
+             layout: dict[str, str] | None = None) -> list[ScannedItem]:
+        """Find items. *layout* maps a folder (relative to the source) to a manual
+        ``"split"`` (one item per file) or ``"merge"`` (one item for the folder)."""
+        ...
 
     def effective(self, item: Any) -> dict[str, Any]:
         """Merge detected < matched < overrides into the metadata used for output."""

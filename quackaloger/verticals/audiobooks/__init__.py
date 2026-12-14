@@ -102,8 +102,9 @@ class AudiobooksVertical:
 
     # -- scanning ------------------------------------------------------------
 
-    def scan(self, source_root: str, progress: ProgressFn | None = None) -> list[ScannedItem]:
-        return scanner.scan(source_root, progress)
+    def scan(self, source_root: str, progress: ProgressFn | None = None,
+             layout: dict[str, str] | None = None) -> list[ScannedItem]:
+        return scanner.scan(source_root, progress, layout)
 
     # -- metadata ------------------------------------------------------------
 

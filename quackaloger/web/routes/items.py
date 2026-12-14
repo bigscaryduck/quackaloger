@@ -4,7 +4,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, Response
-from sqlmodel import Session, select
+from sqlmodel import Session, func, select
 
 from quackaloger.config import get_settings
 from quackaloger.core import jobs, pipeline, projector
@@ -60,7 +60,23 @@ def _ctx(session: Session, item: Item, **extra) -> dict:
         "placements": _placements(session, item), "issues": views.item_issues(item, meta),
         "summarize": vertical.candidate_summary, "events": views.recent_events(session, 8, item_id=item.id),
         "search_defaults": {"title": meta.get("title", ""), "author": ", ".join((meta.get("authors") or [])[:1])},
+        "layout": _layout_ctx(session, item, source, files),
         **extra,
+    }
+
+
+def _layout_ctx(session: Session, item: Item, source: Source | None, files: list[ItemFile]) -> dict:
+    """What the "Books in this folder" card can offer: split, merge, or undo a fix."""
+    folder = item.source_rel
+    is_folder = bool(source and folder and (Path(source.path) / folder).is_dir())
+    siblings = session.exec(select(func.count()).select_from(Item).where(
+        Item.source_id == item.source_id, Item.source_rel == folder)).one() if is_folder else 1
+    media = sum(1 for f in files if f.role == "media")
+    return {
+        "folder": folder, "is_folder": is_folder, "books": siblings,
+        "can_split": is_folder and siblings == 1 and media >= 2,
+        "can_merge": is_folder and siblings > 1,
+        "manual": (source.layout or {}).get(folder, "") if is_folder and source else "",
     }
 
 
@@ -340,3 +356,21 @@ def original(request: Request, item_id: int, session: Session = Depends(get_sess
         "item": item, "root": str(root), "detected": detected, "files": files,
         "more": len(all_files) - len(shown),
     })
+
+
+@router.post("/{item_id}/layout")
+async def change_layout(request: Request, item_id: int, session: Session = Depends(get_session)):
+    """Split a folder into one book per file, merge it into one book, or undo that."""
+    item = _item(session, item_id)
+    form = await request.form()
+    mode = str(form.get("mode", ""))
+    if mode not in ("split", "merge", "auto"):
+        raise HTTPException(400, "Unknown layout")
+    source = session.get(Source, item.source_id)
+    folder = pipeline.set_layout(session, item, "" if mode == "auto" else mode)
+    jobs.submit_source_scan(source.id, f"Rescan after {'splitting' if mode == 'split' else 'merging' if mode == 'merge' else 'resetting'} {folder}")
+    back = str(form.get("back") or "/")
+    msg = {"split": "Splitting into one book per file. The new books show up in To review in a moment.",
+           "merge": "Merging into one book. It shows up in To review in a moment.",
+           "auto": "Back to automatic detection. The folder is being rescanned."}[mode]
+    return redirect(back, msg)

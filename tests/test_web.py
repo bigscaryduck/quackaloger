@@ -190,3 +190,31 @@ def test_look_up_again_from_review(client, env, fake_audible):  # noqa: F811
     _wait_jobs()
     with session_scope() as s:
         assert len(s.exec(select(Job).where(Job.kind == "identify")).all()) == 2
+
+
+def test_item_page_offers_split_and_merge(client, env, fake_audible):  # noqa: F811
+    from tests.audio import make_mp3
+
+    folder = env["downloads"] / "Two Short Books"
+    make_mp3(folder / "First Story.mp3", seconds=1, album="Collection")
+    make_mp3(folder / "Second Story.mp3", seconds=1, album="Collection")
+    r = client.post("/libraries", data={
+        "vertical": "audiobooks", "name": "ABS", "new_source_path": str(env["downloads"]),
+        "preset": "audiobookshelf", "output_path": str(env["media"] / "abs"), "link_mode": "hardlink",
+        "approval_mode": "manual", "auto_threshold": "90", "pattern": "", "on_source_removed": "keep",
+    }, follow_redirects=False)
+    assert r.status_code == 303
+    _wait_jobs()
+    with session_scope() as s:
+        item = s.exec(select(Item)).one()
+    page = client.get(f"/items/{item.id}")
+    assert "Split into separate books" in page.text and "Merge into one book" not in page.text
+
+    r = client.post(f"/items/{item.id}/layout", data={"mode": "split", "back": "/"}, follow_redirects=False)
+    assert r.status_code == 303
+    _wait_jobs()
+    with session_scope() as s:
+        items = s.exec(select(Item)).all()
+    assert len(items) == 2
+    page = client.get(f"/items/{items[0].id}")
+    assert "Merge into one book" in page.text and "Use automatic detection" in page.text

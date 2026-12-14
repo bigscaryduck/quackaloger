@@ -212,3 +212,79 @@ def test_wrong_book_number_is_never_auto_matched():
     assert "book number differs (#6 vs #10)" in why
     right, _ = score(local, _volume(6, 26 * 60 + 5))
     assert right > 0.9
+
+
+def _scan_keys(root, layout=None):
+    from quackaloger.verticals.audiobooks import scanner
+
+    return {i.key: i for i in scanner.scan(str(root), layout=layout)}
+
+
+def test_folder_of_whole_books_is_split(env, monkeypatch):
+    """Regression: "Super Powereds - Book 001 - Year 1.m4b" .. "Book 004" plus
+    "Side story 001 - Corpies.m4b" were treated as one 179 hour book."""
+    from quackaloger.verticals.audiobooks import scanner
+    from tests.audio import make_mp3
+
+    monkeypatch.setattr(scanner, "WHOLE_BOOK_SECONDS", 2)  # tiny test files stand in for 20h books
+    root = env["downloads"]
+    sp = root / "Super Powereds - Drew Hayes - Kyle McCarley"
+    for n in range(1, 5):
+        make_mp3(sp / f"Super Powereds - Book {n:03d} - Year {n}.mp3", seconds=3, album="Super Powereds")
+    make_mp3(sp / "Super Powereds - Side story 001 - Corpies.mp3", seconds=3, album="Super Powereds")
+    # Long files named as parts stay one book; short chapter files stay one book.
+    parts = root / "Long Book In Two Parts"
+    make_mp3(parts / "Long Book - Part 1.mp3", seconds=3, album="Long Book")
+    make_mp3(parts / "Long Book - Part 2.mp3", seconds=3, album="Long Book")
+    chapters = root / "Chaptered Book"
+    for n in range(1, 4):
+        make_mp3(chapters / f"{n:02d}.mp3", seconds=1, album="Chaptered Book")
+
+    items = list(_scan_keys(root).values())
+    by_folder: dict[str, list] = {}
+    for i in items:
+        by_folder.setdefault(i.source_rel, []).append(i)
+    assert len(by_folder[sp.name]) == 5
+    assert {i.detected.get("title") for i in by_folder[sp.name]} >= {"Year 1", "Year 4"}
+    assert any("Corpies" in (i.detected.get("title") or "") for i in by_folder[sp.name])
+    assert len(by_folder[parts.name]) == 1
+    assert len(by_folder[chapters.name]) == 1
+
+
+def test_manual_split_and_merge(env, fake_audible):
+    from tests.audio import make_mp3
+
+    folder = env["downloads"] / "Two Short Books"
+    make_mp3(folder / "First Story.mp3", seconds=1, album="Collection")
+    make_mp3(folder / "Second Story.mp3", seconds=1, album="Collection")
+    with session_scope() as s:
+        src = Source(name="Downloads", path=str(env["downloads"]))
+        s.add(src)
+        lib = Library(name="ABS", source_id=src.id or 0, preset="audiobookshelf",
+                      output_path=str(env["media"] / "abs"), approval_mode=ApprovalMode.AUTO, auto_threshold=0.0,
+                      options={"pattern": "{author}/{title}"})
+        s.commit()
+        lib.source_id = src.id
+        s.add(lib)
+        s.commit()
+        pipeline.process_source(s, src)
+        items = s.exec(select(Item).where(Item.source_id == src.id)).all()
+        assert len(items) == 1
+        # Approved and linked before the split: the split must remove those links.
+        pipeline.decide(s, items[0], EntryState.APPROVED)
+        assert s.exec(select(LinkRecord)).first() is not None
+
+        pipeline.set_layout(s, items[0], "split")
+        assert s.exec(select(LinkRecord)).first() is None
+        pipeline.process_source(s, s.get(Source, src.id))
+        items = s.exec(select(Item).where(Item.source_id == src.id)).all()
+        assert sorted(i.title for i in items) == ["First Story", "Second Story"]
+
+        pipeline.set_layout(s, items[0], "merge")
+        pipeline.process_source(s, s.get(Source, src.id))
+        assert len(s.exec(select(Item).where(Item.source_id == src.id)).all()) == 1
+
+        item = s.exec(select(Item).where(Item.source_id == src.id)).one()
+        pipeline.set_layout(s, item, "")
+        assert s.get(Source, src.id).layout == {}
+    assert (folder / "First Story.mp3").exists()  # sources are never touched
