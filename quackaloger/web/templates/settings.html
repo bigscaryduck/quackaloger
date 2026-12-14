@@ -41,6 +41,29 @@
         <input type="number" id="watch_debounce_seconds" name="watch_debounce_seconds" min="2" max="600" value="{{ prefs.watch_debounce_seconds }}"></div>
     </div>
   </section>
+  <section class="form-section" id="ai">
+    <div class="lead"><h2>AI helper</h2><p>Optional. When a book is hard to match, an AI model reads its file names, tags and track lengths and suggests the series, book number, title and author. Audio never leaves this server. You pay your AI provider directly.</p></div>
+    <div>
+      <label class="check"><input type="checkbox" name="ai_enabled" {{ 'checked' if prefs.ai_enabled }}><span>Ask the AI automatically when a match is weak</span></label>
+      <div class="hint" style="margin: -4px 0 12px 26px">With this off you can still use "Ask AI" on any book or selection.</div>
+      <div class="field" style="max-width:360px"><label for="ai_provider">Provider</label>
+        <select id="ai_provider" name="ai_provider">{% for p in ai_providers %}<option value="{{ p.id }}" {{ 'selected' if prefs.ai_provider == p.id }}>{{ p.label }}</option>{% endfor %}</select></div>
+      <div class="field" style="max-width:360px"><label for="ai_api_key">API key</label>
+        <input type="password" id="ai_api_key" name="ai_api_key" autocomplete="off" spellcheck="false"
+               placeholder="{{ 'Saved (' ~ ai_key_mask ~ '). Leave blank to keep it.' if ai_key_source == 'settings' else ('Using ' ~ ai_spec.key_env ~ ' from the container' if ai_key_source == 'env' else 'Paste your key') }}">
+        <div class="hint">Create one at <a href="{{ ai_spec.key_url }}" target="_blank" rel="noopener">{{ ai_spec.key_url.split('/')[2] }}</a>. Stored in the database in /config. You can also set {{ ai_spec.key_env }} on the container instead.</div>
+        {% if ai_key_source == 'settings' %}<label class="check" style="margin-top:6px"><input type="checkbox" name="ai_forget_key"><span>Remove the saved key</span></label>{% endif %}</div>
+      <div class="field" style="max-width:360px"><label for="ai_model">Model</label>
+        <select id="ai_model" name="ai_model">{% for m in ai_spec.models %}<option value="{{ m.id }}" {{ 'selected' if prefs.ai_model == m.id }}>{{ m.label }}</option>{% endfor %}</select>
+        <div class="hint">{% for m in ai_spec.models %}<b>{{ m.label }}</b>: {{ m.note }}{{ '<br>' | safe if not loop.last }}{% endfor %}</div></div>
+      <div class="field" style="max-width:360px"><label for="ai_threshold">Ask when the best match scores under (%)</label>
+        <input type="number" id="ai_threshold" name="ai_threshold" min="10" max="100" value="{{ (prefs.ai_threshold * 100) | int }}"></div>
+      <div class="field" style="max-width:360px"><label for="ai_daily_limit">Most AI lookups per day</label>
+        <input type="number" id="ai_daily_limit" name="ai_daily_limit" min="0" max="100000" value="{{ prefs.ai_daily_limit }}">
+        <div class="hint">Keeps a big first scan from running up a bill. 0 means no limit. Used today: {{ ai_used_today }}.</div></div>
+      {% if ai_key_source %}<button class="btn btn-sm" formaction="/settings/ai-test" formnovalidate>{% include "icons/sparkle.svg" %}Test the AI helper</button>{% endif %}
+    </div>
+  </section>
   <div class="form-foot"><button class="btn btn-primary btn-lg">Save settings</button></div>
 </form>
 

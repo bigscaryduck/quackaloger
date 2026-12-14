@@ -61,7 +61,7 @@ def assign_collection(session: Session, item: Item) -> None:
     vertical = get_vertical(item.vertical)
     hook = getattr(vertical, "collection_for", None)
     if hook is None:
-        return
+        return None
     spec = hook(item, vertical.effective(item))
     old_id = item.collection_id
     if spec is None:
@@ -215,8 +215,61 @@ def apply_match(session: Session, item: Item, provider: str, external_id: str, d
     session.add(item)
 
 
-def identify_item(session: Session, item: Item, prefs: dict[str, Any] | None = None) -> None:
+def identify_item(session: Session, item: Item, prefs: dict[str, Any] | None = None,
+                  *, use_ai: bool = True) -> None:
     prefs = prefs or prefs_mod.get_all(session)
+    best = _identify_once(session, item, prefs)
+    if (use_ai and prefs.get("ai_enabled") and item.status not in (ItemStatus.CONFIRMED, ItemStatus.ERROR, ItemStatus.NEW)
+            and not (item.detected or {}).get("ai")
+            and (best is None or best.score < float(prefs.get("ai_threshold", 0.75)))):
+        if ask_ai(session, item, prefs):
+            _identify_once(session, item, prefs)
+
+
+def ask_ai(session: Session, item: Item, prefs: dict[str, Any] | None = None) -> bool:
+    """Ask the AI helper about one item and store its hints in ``detected["ai"]``.
+
+    Returns True when new hints were stored. Failures are recorded as events, never raised,
+    so a bad key or an outage only means falling back to the normal matcher.
+    """
+    from quackaloger import ai
+
+    prefs = prefs or prefs_mod.get_all(session)
+    vertical = get_vertical(item.vertical)
+    guess_fn = getattr(vertical, "ai_guess", None)
+    provider = ai.get_provider(prefs)
+    if guess_fn is None or provider is None:
+        return False
+    if not ai.take_quota(session, prefs):
+        events.record(session, "Daily AI limit reached; skipped the AI helper", level="warn", item_id=item.id)
+        return False
+    source = session.get(Source, item.source_id)
+    files = session.exec(select(ItemFile).where(ItemFile.item_id == item.id)).all()
+    try:
+        hints = guess_fn(item, list(files), source.path if source else "", provider)
+    except ai.AIError as exc:
+        events.record(session, f"AI helper failed for “{item.title}”: {exc}", level="warn", item_id=item.id)
+        return False
+    except Exception as exc:  # noqa: BLE001
+        log.exception("AI helper crashed for %s", item.source_rel)
+        events.record(session, f"AI helper failed for “{item.title}”: {exc}", level="warn", item_id=item.id)
+        return False
+    hints["model"] = getattr(provider, "model", "")
+    hints["at"] = utcnow().isoformat(timespec="seconds")
+    item.detected = {**(item.detected or {}), "ai": hints}
+    refresh_display(item)
+    session.add(item)
+    what = " · ".join(x for x in (hints.get("series", ""), hints.get("sequence", "") and f"Book {hints['sequence']}",
+                                  hints.get("title", "")) if x)
+    events.record(session, f"AI suggests “{what or item.title}” ({hints.get('confidence', '?')} confidence)",
+                  item_id=item.id)
+    if hints.get("several_books"):
+        events.record(session, f"AI thinks “{item.source_rel}” holds several books. Use Split on the item page.",
+                      level="warn", item_id=item.id)
+    return True
+
+
+def _identify_once(session: Session, item: Item, prefs: dict[str, Any]) -> MatchCandidate | None:
     vertical = get_vertical(item.vertical)
     try:
         cands = vertical.identify(item, prefs)
@@ -225,18 +278,18 @@ def identify_item(session: Session, item: Item, prefs: dict[str, Any] | None = N
         item.status = ItemStatus.NEW
         item.error = str(exc)
         session.add(item)
-        return
+        return None
     except Exception as exc:  # network errors etc.; keep the item usable
         log.exception("Identification failed for %s", item.source_rel)
         item.status = ItemStatus.ERROR
         item.error = f"Lookup failed: {exc}"
         session.add(item)
-        return
+        return None
     _store_candidates(session, item, cands)
     best = cands[0] if cands else None
     if item.status == ItemStatus.CONFIRMED:
         session.add(item)
-        return
+        return best
     if best and best.score >= float(prefs.get("min_match_score", 0.5)):
         data = dict(best.data)
         if best.cover_url:
@@ -254,6 +307,7 @@ def identify_item(session: Session, item: Item, prefs: dict[str, Any] | None = N
         update_item(session, item)
         session.add(item)
         events.record(session, f"No confident match for “{item.title}”", level="warn", item_id=item.id)
+    return best
 
 
 # ---------------------------------------------------------------------------

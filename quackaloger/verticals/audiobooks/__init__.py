@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import json
+import os
 from collections.abc import Iterable
 from pathlib import PurePosixPath
-from typing import Any
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
 
 from quackaloger.core import naming
 from quackaloger.core.verticals import (
@@ -35,6 +39,42 @@ COMMON_DEFAULTS = {
 LIST_FIELDS = {"authors", "narrators", "genres"}
 META_FIELDS = ["title", "subtitle", "authors", "narrators", "series", "sequence", "year", "publisher",
                "description", "genres", "asin", "isbn", "language", "release_date", "runtime_min"]
+
+
+#: Fields the AI helper may fill in. They sit between file tags and the user's own edits.
+AI_FIELDS = ("title", "authors", "narrators", "series", "sequence", "year")
+#: Tags worth sending. Long free text (descriptions, lyrics) is left out.
+AI_TAGS = ("title", "album", "artist", "albumartist", "narrator", "composer", "series", "series-part",
+           "date", "publisher", "asin", "isbn", "subtitle", "track", "disc", "genre")
+AI_MAX_FILES = 40
+
+AI_SYSTEM = """You identify audiobooks for a home media library from file names, folder names, \
+embedded tags and track lengths. Nothing else about the files is available.
+
+Work out the single book these files belong to: its title (without series name or book \
+number), author(s), narrator(s), series name and book number in that series. Use what you \
+know about published audiobooks to fix messy names, but only state what the evidence \
+supports. Leave a field empty (or an empty list) rather than guess. Book numbers are plain \
+numbers such as "3" or "2.5", never "Book 3". A full audiobook usually runs 4 to 30 hours, \
+so several files that each run that long are usually different books: set several_books \
+to true in that case. Keep reasoning to one or two sentences."""
+
+
+class AudiobookGuess(BaseModel):
+    title: str = Field(description="Book title without series or number")
+    authors: list[str]
+    narrators: list[str]
+    series: str
+    sequence: str = Field(description="Book number in the series, e.g. 3 or 2.5, empty if none")
+    year: str
+    several_books: bool = Field(description="True if these files are more than one book")
+    confidence: Literal["high", "medium", "low"]
+    reasoning: str
+
+
+def _hms(seconds: float) -> str:
+    seconds = int(seconds or 0)
+    return f"{seconds // 3600}h{seconds % 3600 // 60:02d}m"
 
 
 class AudiobooksVertical:
@@ -163,7 +203,7 @@ class AudiobooksVertical:
     # -- metadata ------------------------------------------------------------
 
     def effective(self, item: Any) -> dict[str, Any]:
-        detected = dict(item.detected or {})
+        detected = self._with_ai(dict(item.detected or {}))
         meta: dict[str, Any] = {k: detected.get(k) for k in META_FIELDS if detected.get(k) not in (None, "", [])}
         for k, v in (item.matched or {}).items():
             if v not in (None, "", []):
@@ -271,9 +311,57 @@ class AudiobooksVertical:
     def file_details(self, path: str) -> dict[str, Any]:
         return tags.raw(path)
 
+    # -- AI helper (optional vertical hook) ----------------------------------
+
+    def ai_guess(self, item: Any, files: list[Any], source_root: str, provider: Any) -> dict[str, Any]:
+        """Ask the AI provider who this book is. Sends names, tags and lengths only."""
+        media = [f for f in files if getattr(f, "role", "media") == "media"]
+        listing = []
+        for f in sorted(media, key=lambda f: (f.position, f.rel_path))[:AI_MAX_FILES]:
+            entry: dict[str, Any] = {"file": f.rel_path, "length": _hms(f.duration_s)}
+            t = tags.read(os.path.join(source_root, f.rel_path)) if source_root else {}
+            picked = {k: str(t[k])[:200] for k in AI_TAGS if t.get(k)}
+            if picked:
+                entry["tags"] = picked
+            listing.append(entry)
+        payload = {
+            "folder": item.source_rel,
+            "media_files": len(media),
+            "total_length": _hms(sum(f.duration_s for f in media)),
+            "files": listing,
+        }
+        if len(media) > AI_MAX_FILES:
+            payload["note"] = f"Only the first {AI_MAX_FILES} of {len(media)} files are listed."
+        prompt = "Identify this audiobook.\n\n" + json.dumps(payload, indent=1, ensure_ascii=False)
+        guess = provider.extract(AI_SYSTEM, prompt, AudiobookGuess)
+        out: dict[str, Any] = {
+            "title": guess.title.strip(),
+            "authors": [a.strip() for a in guess.authors if a.strip()],
+            "narrators": [n.strip() for n in guess.narrators if n.strip()],
+            "series": guess.series.strip(),
+            "sequence": self.parse_field("sequence", guess.sequence),
+            "year": guess.year.strip()[:4],
+            "several_books": bool(guess.several_books) and len(media) > 1,
+            "confidence": guess.confidence,
+            "reasoning": guess.reasoning.strip()[:400],
+        }
+        return {k: v for k, v in out.items() if v not in ("", None, [])}
+
+    @staticmethod
+    def _with_ai(det: dict[str, Any]) -> dict[str, Any]:
+        """Detected metadata with any AI suggestion laid over it."""
+        ai = det.get("ai") or {}
+        if not ai:
+            return det
+        det = dict(det)
+        for k in AI_FIELDS:
+            if ai.get(k):
+                det[k] = ai[k]
+        return det
+
     def effective_for_matching(self, item: Any) -> dict[str, Any]:
         """What we know locally, ignoring any previous provider match."""
-        det = dict(item.detected or {})
+        det = self._with_ai(dict(item.detected or {}))
         local = {k: det.get(k) for k in META_FIELDS if det.get(k)}
         local["source_hints"] = det.get("source_hints", {})
         local["duration_s"] = det.get("duration_s", 0)

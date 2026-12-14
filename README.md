@@ -114,6 +114,16 @@ Comics switch). You need a free ComicVine API key, added in **Settings**.
   CBZ it rewrites the file, which breaks the hard link and doubles the space. Quackaloger
   flags such files as "Changed by another app" and offers Relink.
 
+## AI helper (optional)
+
+Some downloads have names nothing can match, like `xq_rip_0042/track01.mp3`. Quackaloger can ask an AI model to read the **file names, tags and track lengths** (never the audio) and suggest the series, book number, title, author and narrator. That suggestion then feeds the normal Audible match, so you still pick from real catalog entries.
+
+1. Settings, AI helper: paste a Claude API key (create one at platform.claude.com), or set `ANTHROPIC_API_KEY` on the container.
+2. Pick a model. Claude Opus 5.5 is the default and costs roughly 2 US cents a book; Sonnet 5.5 and Haiku 5.5 are cheaper.
+3. Optionally tick "Ask the AI automatically when a match is weak". Otherwise use **Ask AI** on a book or a selection.
+
+It is off by default, capped at 200 calls a day (change it in Settings), and a stored suggestion is reused when you look a book up again. The interface is provider-agnostic (`quackaloger/ai/`), so other providers and other media types can plug in later.
+
 ## Folder patterns
 
 Patterns use `{tokens}`, `[optional groups]` that disappear when a token inside is empty,

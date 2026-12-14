@@ -218,3 +218,49 @@ def test_item_page_offers_split_and_merge(client, env, fake_audible):  # noqa: F
     assert len(items) == 2
     page = client.get(f"/items/{items[0].id}")
     assert "Merge into one book" in page.text and "Use automatic detection" in page.text
+
+
+def test_settings_save_ai_key_masked_and_ask_ai(client, env, fake_audible, monkeypatch):  # noqa: F811
+    from quackaloger import ai
+    from tests.test_ai import FakeProvider
+
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    page = client.get("/settings")
+    assert "AI helper" in page.text and "Paste your key" in page.text
+    r = client.post("/settings", data={"audible_region": "us", "settle_seconds": "0", "ai_provider": "claude",
+                                       "ai_api_key": "sk-ant-secret-WXYZ", "ai_model": "claude-haiku-5-5",
+                                       "ai_threshold": "70", "ai_daily_limit": "50"}, follow_redirects=False)
+    assert r.status_code == 303
+    page = client.get("/settings")
+    assert "sk-ant-secret" not in page.text and "…WXYZ" in page.text
+    assert 'value="claude-haiku-5-5" selected' in page.text
+    # Saving again with a blank key keeps the saved one.
+    client.post("/settings", data={"audible_region": "us", "settle_seconds": "0", "ai_provider": "claude",
+                                   "ai_api_key": ""})
+    with session_scope() as s:
+        from quackaloger.core import prefs as prefs_mod
+
+        assert prefs_mod.get_all(s)["ai_api_key"] == "sk-ant-secret-WXYZ"
+
+    fake = FakeProvider()
+    monkeypatch.setattr(ai, "_override", fake)
+    build_downloads(env["downloads"])
+    client.post("/libraries", data={
+        "vertical": "audiobooks", "name": "ABS", "new_source_path": str(env["downloads"]),
+        "preset": "audiobookshelf", "output_path": str(env["media"] / "abs"), "link_mode": "hardlink",
+        "approval_mode": "manual", "auto_threshold": "85", "pattern": "", "on_source_removed": "keep",
+    })
+    _wait_jobs()
+    with session_scope() as s:
+        item = s.exec(select(Item)).first()
+        lib = s.exec(select(Library)).one()
+    assert "Ask AI" in client.get(f"/items/{item.id}").text
+    lib_page = client.get(f"/libraries/{lib.id}?tab=review").text
+    assert "Look up again" in lib_page, lib_page[-3000:]
+    assert 'value="ask_ai"' in lib_page
+    r = client.post(f"/items/{item.id}/ask-ai", follow_redirects=False)
+    assert r.status_code == 303
+    _wait_jobs()
+    assert len(fake.calls) == 1
+    page = client.get(f"/items/{item.id}")
+    assert "AI suggestion" in page.text and "Folder code matches" in page.text

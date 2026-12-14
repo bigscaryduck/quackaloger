@@ -46,6 +46,9 @@
     </form>
     {% endif %}
     <form method="post" action="/items/{{ item.id }}/reidentify"><button class="btn" style="width:100%">{% include "icons/refresh.svg" %}Look it up again</button></form>
+    {% if ai_ready %}
+    <form method="post" action="/items/{{ item.id }}/ask-ai{{ '?back=' ~ back if back }}"><button class="btn" style="width:100%" title="Sends file names, tags and lengths (never audio) to the AI helper, then matches again.">{% include "icons/sparkle.svg" %}Ask AI</button></form>
+    {% endif %}
     {% if item.overrides %}
     <form method="post" action="/items/{{ item.id }}/revert"><button class="btn btn-ghost" style="width:100%">{% include "icons/undo.svg" %}Undo my edits</button></form>
     {% endif %}
@@ -88,6 +91,22 @@
       </div>
       <div id="candidates">{% include "partials/candidates.html" %}</div>
     </section>
+
+    {% set ai = (item.detected or {}).get('ai') %}
+    {% if ai %}
+    <section class="card" id="ai">
+      <div class="card-head"><h2>{% include "icons/sparkle.svg" %} AI suggestion</h2>
+        <span class="muted small">{{ ai.confidence | default('?') }} confidence · {{ ai.model }}</span></div>
+      <div class="card-body stack-sm">
+        <div><b>{{ ai.title }}</b>{% if ai.series %} · {{ ai.series }}{% if ai.sequence %}, Book {{ ai.sequence }}{% endif %}{% endif %}
+          {% if ai.authors %}<span class="muted"> by {{ ai.authors | join(', ') }}</span>{% endif %}
+          {% if ai.narrators %}<span class="muted"> · read by {{ ai.narrators | join(', ') }}</span>{% endif %}</div>
+        {% if ai.reasoning %}<p class="muted small">{{ ai.reasoning }}</p>{% endif %}
+        {% if ai.several_books %}<div class="callout">{% include "icons/split.svg" %}<div><b>Looks like several books</b>The AI thinks these files are separate books. Use "Split into separate books" below if that's right.</div></div>{% endif %}
+        <p class="faint small">Used as the starting point for matching. Your own edits always win.</p>
+      </div>
+    </section>
+    {% endif %}
 
     <section class="card" id="details">
       <div class="card-head">
