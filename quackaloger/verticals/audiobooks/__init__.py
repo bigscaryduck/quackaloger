@@ -43,6 +43,60 @@ class AudiobooksVertical:
     item_noun = "audiobook"
     item_noun_plural = "audiobooks"
     icon = "headphones"
+    groups_items = False
+    options_template = "partials/options_audiobooks.html"
+    ui = {
+        "match_heading": "Is this the right book?",
+        "match_help": "Pick the correct match, search again, or paste an ASIN from audible.com.",
+        "id_placeholder": "Or paste an ASIN, like B002UZMLXM",
+        "id_button": "Use ASIN",
+        "id_pattern": "[A-Za-z0-9]{10}",
+        "id_missing": "Type an ASIN first.",
+        "id_not_found": "Couldn't find {id}. Check the ASIN and region in Settings.",
+        "people_prefix": "read by",
+        "files_label": "audio",
+        "unit": "book",
+        "search_fields": "title:Title,author:Author",
+        "source_placeholder": "/data/downloads/audiobooks",
+        "output_placeholder": "/data/media/audiobooks_abs",
+        "name_placeholder": "Audiobookshelf",
+        "pattern_help": "",
+        "threshold_help": "90% means title, author and usually the book number or length all agree.",
+        "keep_help": "Keep the book in the library (hard links keep the data)",
+    }
+
+    def parse_options(self, form) -> dict[str, Any]:
+        return {flag: form.get(flag) == "on" for flag in ("write_opf", "link_cover", "include_extras")}
+
+    def validate_options(self, options: dict[str, Any], preset: PresetSpec) -> dict[str, str]:
+        return {}
+
+    def item_issues(self, item: Any, meta: dict[str, Any]) -> list[str]:
+        return [] if meta.get("authors") else ["No author"]
+
+    def extract_cover(self, source_root: str, item: Any, files: Iterable[Any]) -> bytes | None:
+        from pathlib import Path
+
+        first = next((f for f in files if f.role == "media"), None)
+        if not first:
+            return None
+        try:
+            import mutagen
+
+            f = mutagen.File(str(Path(source_root) / first.rel_path))
+            tags = getattr(f, "tags", None) or {}
+            if hasattr(tags, "getall"):
+                pics = tags.getall("APIC")
+                return pics[0].data if pics else None
+            if "covr" in tags:
+                return bytes(tags["covr"][0])
+        except Exception:
+            return None
+        return None
+
+    def sample_metas(self) -> list[dict[str, Any]]:
+        return [self.sample_meta(),
+                {"authors": ["Andy Weir"], "title": "Project Hail Mary", "narrators": ["Ray Porter"], "year": "2021"}]
 
     # -- configuration ----------------------------------------------------
 

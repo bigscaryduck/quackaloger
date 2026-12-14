@@ -36,7 +36,7 @@ def _wait_jobs():
 def test_empty_dashboard_shows_onboarding(client):
     r = client.get("/")
     assert r.status_code == 200
-    assert "Create an Audiobookshelf library" in r.text
+    assert "Audiobookshelf library" in r.text and "Komga comics library" in r.text
 
 
 def test_create_library_scan_review_and_fix(client, env, fake_audible):  # noqa: F811

@@ -3,6 +3,6 @@
 {% else %}
 <div class="hint">Preview</div>
 <ul class="preview-paths">
-  {% for s in samples %}<li>{{ s.path }}/</li>{% endfor %}
+  {% for s in samples %}<li>{{ s.path }}{{ "" if s.path.endswith((".cbz", ".cbr")) else "/" }}</li>{% endfor %}
 </ul>
 {% endif %}

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "quackaloger"
 version = "2.0.0"
-description = "Self-hosted media organizer that builds hard-linked libraries for Audiobookshelf, Book Orbit and friends"
+description = "Self-hosted media organizer that builds hard-linked libraries for Audiobookshelf, Komga, Book Orbit and friends"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
@@ -22,6 +22,8 @@ dependencies = [
     "mutagen>=1.47",
     "watchfiles>=0.24",
     "apscheduler>=3.10,<4",
+    "rarfile>=4.2",
+    "py7zr>=0.21",
 ]
 
 [project.optional-dependencies]

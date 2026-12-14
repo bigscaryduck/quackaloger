@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, Request
@@ -64,6 +65,10 @@ async def pattern_preview(request: Request, session: Session = Depends(get_sessi
     preset = vertical.preset(form.get("preset") or "")
     pattern = (form.get("pattern") or "").strip() or preset.defaults.get("pattern", "")
     error = naming.validate(pattern, preset.tokens)
+    file_pattern = (form.get("file_pattern") or "").strip()
+    if not error and "file_pattern" in preset.defaults:
+        file_pattern = file_pattern or preset.defaults["file_pattern"]
+        error = naming.validate(file_pattern, preset.tokens)
     samples: list[dict] = []
     if not error:
         metas = []
@@ -74,16 +79,18 @@ async def pattern_preview(request: Request, session: Session = Depends(get_sessi
                                  .order_by(Item.confidence.desc()).limit(4)).all()
             metas = [vertical.effective(i) for i in items]
         if len(metas) < 2:
-            metas += [vertical.sample_meta(),
-                      {"authors": ["Andy Weir"], "title": "Project Hail Mary", "narrators": ["Ray Porter"],
-                       "year": "2021"}]
+            metas += vertical.sample_metas()
         for meta in metas[:4]:
             try:
-                samples.append({"title": meta.get("title"), "path": naming.render(pattern, vertical.template_values(meta),
-                                                                                   preset.tokens)})
+                values = vertical.template_values(meta)
+                path = naming.render(pattern, values, preset.tokens)
+                if file_pattern:
+                    path += "/" + naming.render(file_pattern, values, preset.tokens) + ".cbz"
+                samples.append({"title": vertical.display(meta)["title"], "path": path})
             except naming.TemplateError as exc:
                 error = str(exc)
                 break
+    samples.sort(key=lambda s: [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", s["path"])])
     return render(request, "partials/pattern_preview.html", {"samples": samples, "error": error})
 
 

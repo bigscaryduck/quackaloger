@@ -3,7 +3,7 @@
 {% block title %}{{ display.title }}{% endblock %}
 {% set back = request.query_params.get('back') %}
 {% block content %}
-<div id="item-live" data-live>
+<div id="item-live" data-live class="v-{{ vertical.id }}">
 <div class="crumbs">
   {% if back %}<a href="{{ back }}">{% include "icons/back.svg" %}Back to list</a>{% else %}<a href="/">{% include "icons/back.svg" %}Overview</a>{% endif %}
 </div>
@@ -17,13 +17,22 @@
       {% for i in issues %}<span class="chip chip-warn">{{ i }}</span>{% endfor %}
     </div>
     <h1>{{ display.title }}</h1>
-    {% if meta.subtitle %}<div class="subtitle">{{ meta.subtitle }}</div>{% endif %}
+    {% if meta.subtitle or display.subtitle_line %}<div class="subtitle">{{ meta.subtitle or display.subtitle_line }}</div>{% endif %}
     <div class="meta-line">
+      {% if vertical.groups_items %}
+      <span><b>{{ display.creator }}</b></span>
+      {% if display.people_line %}<span>by <b>{{ display.people_line }}</b></span>{% endif %}
+      {% if display.series_line %}<span>series <b class="t-series">{{ display.series_line }}</b></span>{% endif %}
+      {% if meta.cover_date %}<span>cover date <b>{{ meta.cover_date }}</b></span>{% endif %}
+      {% if meta.format and meta.format != 'Issue' %}<span class="chip">{{ meta.format }}</span>{% endif %}
+      {% if meta.page_count %}<span>{{ meta.page_count }} pages</span>{% endif %}
+      {% else %}
       <span>by <b>{{ display.creator }}</b></span>
-      {% if display.people_line %}<span>read by <b>{{ display.people_line }}</b></span>{% endif %}
+      {% if display.people_line %}<span>{{ vertical.ui.people_prefix }} <b>{{ display.people_line }}</b></span>{% endif %}
       {% if display.series_line %}<span>series <b class="t-series">{{ display.series_line }}</b></span>{% endif %}
       {% if meta.year %}<span><b>{{ meta.year }}</b></span>{% endif %}
       {% if meta.duration_s %}<span>{{ meta.duration_s | duration }}</span>{% endif %}
+      {% endif %}
       {% if item.match_id %}<span class="mono faint">{{ item.match_provider | upper }} {{ item.match_id }}</span>{% endif %}
     </div>
     <div class="meta-line small"><span class="mono faint" title="Download folder">{{ source.path }}/{{ item.source_rel }}</span></div>
@@ -47,19 +56,35 @@
   <div class="stack">
     <section class="card" id="match">
       <div class="card-head">
-        <div><h2>Is this the right book?</h2>
-          <div class="muted small">Pick the correct match, search again, or paste an ASIN from audible.com.</div></div>
+        <div><h2>{{ vertical.ui.match_heading }}</h2>
+          <div class="muted small">{{ vertical.ui.match_help }}</div></div>
       </div>
       <div class="card-body" style="border-bottom: 1px solid var(--border)">
-        <form class="grid" style="grid-template-columns: 1fr 1fr auto; gap: 8px" hx-post="/items/{{ item.id }}/search" hx-target="#candidates" hx-indicator="#search-spin">
-          <input type="text" name="title" value="{{ search_defaults.title }}" placeholder="Title">
-          <input type="text" name="author" value="{{ search_defaults.author }}" placeholder="Author">
+        <form class="grid search-grid" style="grid-template-columns: {% for f in search_fields %}{{ '2fr ' if loop.first else '1fr ' }}{% endfor %}auto; gap: 8px" hx-post="/items/{{ item.id }}/search" hx-target="#candidates" hx-indicator="#search-spin">
+          {% for name, label, value in search_fields %}<input type="text" name="{{ name }}" value="{{ value }}" placeholder="{{ label }}" aria-label="{{ label }}">{% endfor %}
           <button class="btn">{% include "icons/search.svg" %}Search<span id="search-spin" class="spinner htmx-indicator" style="display:none"></span></button>
         </form>
         <form class="input-group" style="margin-top: 8px" method="post" action="/items/{{ item.id }}/asin{{ '?back=' ~ back if back }}">
-          <input type="text" class="mono" name="external_id" placeholder="Or paste an ASIN, like B002UZMLXM" pattern="[A-Za-z0-9]{10}" title="10 letters or digits">
-          <button class="btn" name="approve" value="0">Use ASIN</button>
+          <input type="text" class="mono" name="external_id" placeholder="{{ vertical.ui.id_placeholder }}" {% if vertical.ui.id_pattern %}pattern="{{ vertical.ui.id_pattern }}" title="10 letters or digits"{% endif %}>
+          {% if siblings %}<input type="hidden" name="whole_series" value="0" class="whole-series-mirror">{% endif %}
+          <button class="btn" name="approve" value="0">{{ vertical.ui.id_button }}</button>
         </form>
+        {% if siblings %}
+        <label class="check" style="margin: 10px 0 0"><input type="checkbox" id="whole-series" checked
+          onchange="var v=this.checked?'1':'0'; document.querySelectorAll('.whole-series-mirror').forEach(function(e){e.value=v});">
+          <span>Also move the other {{ siblings | length }} {{ vertical.ui.unit }}{{ '' if siblings | length == 1 else 's' }} of “{{ display.series_line }}” when I pick a different series
+          <div class="hint">Each one is matched to its own issue number in the series you pick.</div></span></label>
+        <script>
+          (function () {
+            function sync() {
+              var on = document.getElementById('whole-series');
+              document.querySelectorAll('.whole-series-mirror').forEach(function (e) { e.value = on && on.checked ? '1' : '0'; });
+            }
+            sync();
+            document.body.addEventListener('htmx:afterSwap', sync);
+          })();
+        </script>
+        {% endif %}
       </div>
       <div id="candidates">{% include "partials/candidates.html" %}</div>
     </section>
@@ -101,7 +126,14 @@
         </div>
         {% if p.error %}<div class="error-text">{{ p.error }}</div>
         {% else %}<div class="path">{{ p.lib.output_path }}/{{ p.folder }}/</div>{% endif %}
-        {% if p.entry and p.entry.sync_error %}<div class="callout callout-error small">{% include "icons/alert.svg" %}<div>{{ p.entry.sync_error }}</div></div>{% endif %}
+        {% if p.entry and p.entry.sync_error %}<div class="callout callout-error small">{% include "icons/alert.svg" %}<div>{{ p.entry.sync_error }}
+          {% if p.entry.sync_error.startswith('Changed by another app') %}
+          <form method="post" action="/items/{{ item.id }}/relink{{ '?back=' ~ back if back }}" style="margin-top:8px">
+            <input type="hidden" name="library_id" value="{{ p.lib.id }}">
+            <button class="btn btn-sm" onclick="return confirm('Replace the other app\'s copy with a hard link to your download? Edits that app wrote into the file are lost.')">{% include "icons/link.svg" %}Relink</button>
+          </form>
+          <div class="hint">If you use Book Orbit, set this library to read-only there so it stops rewriting files.</div>
+          {% endif %}</div></div>{% endif %}
         {% if p.files %}
         <details>
           <summary>{{ p.files | length }} files</summary>
@@ -129,7 +161,7 @@
 
     <section class="card">
       <div class="card-head"><h2>Source files</h2>
-        <span class="row" style="gap:8px"><span class="muted small">{{ media_files | length }} audio · read only</span>
+        <span class="row" style="gap:8px"><span class="muted small">{{ media_files | length }} {{ vertical.ui.files_label }} · read only</span>
         <button type="button" class="btn btn-sm" hx-get="/items/{{ item.id }}/original" hx-target="#modal-body" hx-swap="innerHTML">{% include "icons/tag.svg" %}Tags</button></span></div>
       <ul class="files">
         {% set ns = namespace(group=None) %}
@@ -138,7 +170,7 @@
           {% set ns.group = f.group %}
           <li><span class="name" title="{{ f.rel_path }}">{{ f.rel_path.split('/')[-1] }}</span>
             {% if f.role != 'media' %}<span class="chip">{{ f.role }}</span>{% endif %}
-            <span class="faint nowrap">{{ f.duration_s | duration }}</span>
+            {% if f.duration_s %}<span class="faint nowrap">{{ f.duration_s | duration }}</span>{% endif %}
             <span class="faint nowrap">{{ f.size | size }}</span></li>
         {% endfor %}
       </ul>

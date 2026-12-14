@@ -17,9 +17,16 @@ REGION_LABELS = {"us": "United States", "uk": "United Kingdom", "ca": "Canada", 
 
 @router.get("")
 def settings_page(request: Request, session: Session = Depends(get_session)):
+    import os
+
+    from quackaloger.verticals.comics.providers import BUDGET
+
+    prefs = prefs_mod.get_all(session)
     return render(request, "settings.html", {
-        "prefs": prefs_mod.get_all(session), "regions": [(k, REGION_LABELS[k]) for k in AUDIBLE_TLDS],
+        "prefs": prefs, "regions": [(k, REGION_LABELS[k]) for k in AUDIBLE_TLDS],
         "settings": get_settings(), "page": "settings",
+        "cv_key_set": bool(prefs.get("comicvine_api_key")), "cv_key_env": bool(os.environ.get("QUACK_COMICVINE_API_KEY")),
+        "cv_budget": BUDGET.status(),
     }, session)
 
 
@@ -33,6 +40,11 @@ async def save(request: Request, session: Session = Depends(get_session)):
         except ValueError:
             return default
 
+    cv_key = (form.get("comicvine_api_key") or "").strip()
+    if form.get("clear_comicvine_api_key") == "on":
+        prefs_mod.set_many(session, {"comicvine_api_key": ""})
+    elif cv_key:
+        prefs_mod.set_many(session, {"comicvine_api_key": cv_key})
     prefs_mod.set_many(session, {
         "audible_region": form.get("audible_region", "us") if form.get("audible_region") in AUDIBLE_TLDS else "us",
         "use_audnexus": form.get("use_audnexus") == "on",

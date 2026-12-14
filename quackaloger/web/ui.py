@@ -69,10 +69,16 @@ def _conf_class(v: float | None) -> str:
 
 
 LINK_LABELS = {"hardlink": "Hard links", "symlink": "Symlinks", "copy": "Copies"}
+PROVIDER_LABELS = {"comicvine": "ComicVine", "audible": "Audible", "audnexus": "Audnexus", "metron": "Metron"}
+
+
+def _provider(v: Any) -> str:
+    v = str(v or "")
+    return PROVIDER_LABELS.get(v.lower(), v[:1].upper() + v[1:])
 
 
 TEMPLATES.env.filters.update(link_label=lambda m: LINK_LABELS.get(str(getattr(m, "value", m)), str(m)), ago=_ago, duration=_duration, size=_size, pct=_pct, conf=_conf_class,
-                             tojson_attr=lambda v: json.dumps(v))
+                             tojson_attr=lambda v: json.dumps(v), provider=_provider)
 TEMPLATES.env.globals.update(version=__version__, ItemStatus=ItemStatus, EntryState=EntryState, SyncState=SyncState)
 
 

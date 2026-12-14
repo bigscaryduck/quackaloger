@@ -34,7 +34,7 @@
           <div><label class="small">Full rescan every (minutes, 0 = off)</label><input type="number" min="0" name="scan_interval_minutes" value="{{ r.src.scan_interval_minutes }}"></div>
         </div>
         <label class="check" style="margin-top:10px"><input type="checkbox" name="watch" {{ 'checked' if r.src.watch }}>
-          <span>Watch for new downloads<div class="hint">Checks every few seconds and picks up new books without waiting for the next full rescan.</div></span></label>
+          <span>Watch for new downloads<div class="hint">Checks every few seconds and picks up new downloads without waiting for the next full rescan.</div></span></label>
         <div class="actions" style="justify-content:space-between">
           <button class="btn btn-sm">Save</button>
           {% if not r.libs %}<button class="btn btn-sm btn-danger" formaction="/sources/{{ r.src.id }}/delete">Remove</button>{% endif %}
@@ -47,8 +47,10 @@
   <section class="card">
     <div class="card-head"><h2>Add a download folder</h2></div>
     <form class="card-body" method="post" action="/sources">
-      <div class="field"><label for="path">Folder</label>{{ folder_field('path', '', '/data/downloads/audiobooks') }}</div>
-      <div class="field" style="max-width:360px"><label for="src-name">Name (optional)</label><input type="text" id="src-name" name="name" placeholder="Audiobook downloads"></div>
+      <div class="field"><label for="path">Folder</label>{{ folder_field('path', '', '/data/downloads/comics') }}</div>
+      <div class="field" style="max-width:360px"><label for="src-vertical">What downloads land there</label>
+        <select id="src-vertical" name="vertical">{% for vt in verticals %}<option value="{{ vt.id }}">{{ vt.label }}</option>{% endfor %}</select></div>
+      <div class="field" style="max-width:360px"><label for="src-name">Name (optional)</label><input type="text" id="src-name" name="name" placeholder="Comic downloads"></div>
       <button class="btn btn-primary">{% include "icons/plus.svg" %}Add folder</button>
       <span class="hint">Usually you add folders while creating a library instead.</span>
     </form>

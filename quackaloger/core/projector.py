@@ -13,8 +13,9 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from sqlmodel import Session, select
 
@@ -54,7 +55,13 @@ def preview_placement(session: Session, library: Library, item: Item) -> Placeme
 
 
 def _dedupe_folder(session: Session, library: Library, item: Item, placement: Placement) -> Placement:
-    """If another item already owns this folder in the library, add a suffix."""
+    """If another item already owns this folder in the library, add a suffix.
+
+    Only for one-item-per-folder layouts. Shared folders (comic series) clash per file
+    instead, which :func:`sync_entry` reports as a duplicate.
+    """
+    if not placement.exclusive_folder:
+        return placement
     taken = {
         e.target_rel
         for e in session.exec(
@@ -80,6 +87,42 @@ def _hash(content: bytes) -> str:
     return hashlib.sha1(content).hexdigest()
 
 
+DETACHED_PREFIX = "Changed by another app"
+
+
+def _release(session: Session, library: Library, rec: LinkRecord, out_root: Path) -> bool:
+    """Drop one of an item's records. Shared files move to another item still in the folder.
+
+    Returns True if a file was deleted.
+    """
+    if rec.shared:
+        folder = str(PurePosixPath(rec.dest_rel).parent)
+        prefix = "" if folder == "." else folder + "/"
+        heir = next((r for r in session.exec(
+            select(LinkRecord).where(LinkRecord.library_id == library.id, LinkRecord.item_id != rec.item_id,
+                                     LinkRecord.shared == False,  # noqa: E712
+                                     LinkRecord.dest_rel.startswith(prefix))
+        ).all() if str(PurePosixPath(r.dest_rel).parent) == folder), None)
+        if heir is not None:
+            rec.item_id = heir.item_id
+            session.add(rec)
+            return False
+    removed = linker.remove_ours(out_root / rec.dest_rel, out_root)
+    session.delete(rec)
+    return removed
+
+
+def _build(dest: Path, src: Path, pf) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(f".quack-build-{dest.name}")
+    try:
+        pf.builder(src, tmp)
+        os.replace(tmp, dest)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+
+
 def sync_entry(session: Session, library: Library, entry: LibraryEntry, item: Item,
                source: Source | None = None) -> SyncResult:
     """Bring one item's files in one library in line with its state."""
@@ -101,10 +144,9 @@ def sync_entry(session: Session, library: Library, entry: LibraryEntry, item: It
         want_present = False
 
     if not want_present:
-        for rel, rec in records.items():
-            if linker.remove_ours(out_root / rel, out_root):
+        for rec in records.values():
+            if _release(session, library, rec, out_root):
                 res.removed += 1
-            session.delete(rec)
         if res.removed:
             events.record(session, f"Removed “{item.title}” from {library.name}",
                           item_id=item.id, library_id=library.id)
@@ -124,22 +166,32 @@ def sync_entry(session: Session, library: Library, entry: LibraryEntry, item: It
         return res
 
     wanted = {f.dest_rel: f for f in placement.files}
+    others = {r.dest_rel: r for r in session.exec(
+        select(LinkRecord).where(LinkRecord.library_id == library.id, LinkRecord.item_id != item.id,
+                                 LinkRecord.dest_rel.in_(list(wanted)))).all()} if wanted else {}
 
     # 1) Remove what we made before but no longer want (rename, file dropped ...).
     for rel, rec in list(records.items()):
         if rel not in wanted:
-            if linker.remove_ours(out_root / rel, out_root):
+            if _release(session, library, rec, out_root):
                 res.removed += 1
-            session.delete(rec)
             records.pop(rel)
 
     # 2) Create / refresh what we want.
     for rel, pf in wanted.items():
         dest = out_root / rel
         try:
+            rec = records.get(rel)
+            other = others.get(rel)
+            if pf.shared:
+                rec = rec or other
+            elif other is not None:
+                owner = session.get(Item, other.item_id)
+                raise linker.LinkError(17, f"Duplicate: “{owner.title if owner else 'another download'}” "
+                                           f"already uses {PurePosixPath(rel).name}")
+
             if pf.content is not None:
                 h = _hash(pf.content)
-                rec = records.get(rel)
                 if rec and rec.content_hash == h and dest.exists():
                     res.unchanged += 1
                     continue
@@ -151,33 +203,62 @@ def sync_entry(session: Session, library: Library, entry: LibraryEntry, item: It
                     session.add(rec)
                 else:
                     session.add(LinkRecord(library_id=library.id, item_id=item.id, dest_rel=rel,
-                                           kind="generated", content_hash=h))
+                                           kind="generated", content_hash=h, shared=pf.shared))
                 res.created += 1
-            else:
-                src = src_root / pf.src_rel
-                rec = records.get(rel)
-                if rec and rec.src_rel != pf.src_rel:
-                    linker.remove_ours(dest, out_root)
-                    session.delete(rec)
-                    rec = None
+                continue
+
+            src = src_root / pf.src_rel
+            if pf.builder is not None:
+                if rec and rec.kind == "built" and rec.content_hash == pf.build_key and dest.exists():
+                    res.unchanged += 1
+                    continue
+                if not rec and (dest.exists() or dest.is_symlink()):
+                    raise linker.LinkError(17, f"{rel} already exists in the library and was not made by Quackaloger")
                 if not src.exists():
                     if rec and dest.exists():
                         res.unchanged += 1
                         continue
                     raise FileNotFoundError(f"Source file is gone: {pf.src_rel}")
-                if rec is None and (dest.exists() or dest.is_symlink()) and not linker.same_file(src, dest):
-                    raise linker.LinkError(17, f"{rel} already exists in the library and was not made by Quackaloger")
-                outcome = linker.place(src, dest, library.link_mode)
-                if rec is None:
-                    session.add(LinkRecord(library_id=library.id, item_id=item.id, dest_rel=rel,
-                                           src_rel=pf.src_rel, kind=library.link_mode))
-                if outcome == "created":
-                    res.created += 1
+                _build(dest, src, pf)
+                if rec:
+                    rec.kind, rec.src_rel, rec.content_hash = "built", pf.src_rel, pf.build_key
+                    session.add(rec)
                 else:
+                    session.add(LinkRecord(library_id=library.id, item_id=item.id, dest_rel=rel,
+                                           src_rel=pf.src_rel, kind="built", content_hash=pf.build_key))
+                res.created += 1
+                continue
+
+            # A plain link (or copy) of the source file.
+            if rec and (rec.kind in ("generated", "built") or rec.src_rel != pf.src_rel):
+                linker.remove_ours(dest, out_root)
+                session.delete(rec)
+                records.pop(rel, None)
+                rec = None
+            if not src.exists():
+                if rec and dest.exists():
                     res.unchanged += 1
+                    continue
+                raise FileNotFoundError(f"Source file is gone: {pf.src_rel}")
+            if (rec and rec.kind == LinkMode.HARDLINK and library.link_mode == LinkMode.HARDLINK
+                    and dest.exists() and not dest.is_symlink() and not linker.same_file(src, dest)):
+                # Something (a reader app writing metadata back) replaced our link with its own
+                # file. Never overwrite it silently: it may hold the user's edits.
+                raise linker.LinkError(17, f"{DETACHED_PREFIX}: {PurePosixPath(rel).name} is no longer "
+                                           "linked to the download and now uses its own disk space")
+            if rec is None and (dest.exists() or dest.is_symlink()) and not linker.same_file(src, dest):
+                raise linker.LinkError(17, f"{rel} already exists in the library and was not made by Quackaloger")
+            outcome = linker.place(src, dest, library.link_mode)
+            if rec is None:
+                session.add(LinkRecord(library_id=library.id, item_id=item.id, dest_rel=rel,
+                                       src_rel=pf.src_rel, kind=library.link_mode))
+            if outcome == "created":
+                res.created += 1
+            else:
+                res.unchanged += 1
         except OSError as exc:
             msg = getattr(exc, "strerror", None) or str(exc)
-            res.errors.append(f"{rel}: {msg}")
+            res.errors.append(msg if msg.startswith(("Duplicate", DETACHED_PREFIX)) else f"{rel}: {msg}")
 
     entry.target_rel = placement.folder_rel
     entry.synced_at = utcnow()
@@ -197,6 +278,23 @@ def sync_entry(session: Session, library: Library, entry: LibraryEntry, item: It
                           item_id=item.id, library_id=library.id)
     session.add(entry)
     return res
+
+
+def relink_entry(session: Session, library: Library, entry: LibraryEntry, item: Item) -> SyncResult:
+    """Put hard links back where another app replaced them with its own copy.
+
+    Only removes files Quackaloger recorded as hard links to this item's downloads, and
+    only when they are no longer the same file as the download.
+    """
+    source = session.get(Source, library.source_id)
+    out_root, src_root = Path(library.output_path), Path(source.path)
+    for rec in session.exec(select(LinkRecord).where(LinkRecord.library_id == library.id,
+                                                     LinkRecord.item_id == item.id,
+                                                     LinkRecord.kind == LinkMode.HARDLINK)).all():
+        dest, src = out_root / rec.dest_rel, src_root / rec.src_rel
+        if dest.exists() and src.exists() and not linker.same_file(src, dest):
+            linker.remove_ours(dest, out_root)
+    return sync_entry(session, library, entry, item, source)
 
 
 def sync_library(session: Session, library: Library, item_ids: set[int] | None = None,

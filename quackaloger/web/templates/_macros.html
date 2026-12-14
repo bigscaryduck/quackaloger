@@ -6,7 +6,7 @@
 
 {% macro status_chip(item) -%}
 {% if item.status == 'confirmed' %}<span class="chip chip-ok">{% include "icons/check.svg" %}Confirmed by you</span>
-{% elif item.status == 'matched' %}<span class="chip chip-info">{{ item.match_provider | capitalize }} match</span>
+{% elif item.status == 'matched' %}<span class="chip chip-info">{{ item.match_provider | provider }} match</span>
 {% elif item.status == 'unmatched' %}<span class="chip chip-warn">Not matched</span>
 {% elif item.status == 'waiting' %}<span class="chip">{% include "icons/clock.svg" %}Downloading</span>
 {% elif item.status == 'new' %}<span class="chip">{% include "icons/clock.svg" %}Queued</span>

@@ -18,7 +18,7 @@
       {% if lib.preflight_ok %}<span class="health" style="color: var(--ok)">{% include "icons/link.svg" %}{{ lib.link_mode | link_label }} working</span>
       {% elif lib.preflight_ok == false %}<span class="health" style="color: var(--danger)">{% include "icons/alert.svg" %}{{ lib.preflight_message }}</span>{% endif %}
       <span>·</span>
-      <span>{{ "Adds matches at " ~ (lib.auto_threshold | pct) ~ "% or better automatically" if lib.approval_mode == "auto" else "Every book waits for your approval" }}</span>
+      <span>{{ "Adds matches at " ~ (lib.auto_threshold | pct) ~ "% or better automatically" if lib.approval_mode == "auto" else "Every " ~ vertical.ui.unit ~ " waits for your approval" }}</span>
       <span>·</span>
       <span>Last scan {{ source.last_scan_at | ago if source else "never" }}</span>
     </div>
@@ -29,6 +29,10 @@
   </div>
 </div>
 
+{% if vertical.id == 'comics' and not comicvine_ready %}
+<div class="callout" style="margin-bottom:14px">{% include "icons/alert.svg" %}<div><b>Add your ComicVine API key</b>
+  Without it comics are organized by file name only. Add it in <a class="link" href="/settings">Settings</a>, then scan again.</div></div>
+{% endif %}
 <nav class="tabs">
   {% for key, label in tabs %}
   <a class="tab {{ key }} {{ 'active' if tab == key }}" href="/libraries/{{ lib.id }}?tab={{ key }}">
@@ -42,7 +46,7 @@
         hx-push-url="true" hx-select="#item-list" hx-swap="outerHTML">
     <input type="hidden" name="tab" value="{{ tab }}">
     {% include "icons/search.svg" %}
-    <input type="search" name="q" value="{{ q }}" placeholder="Search title, author or folder" data-search autocomplete="off">
+    <input type="search" name="q" value="{{ q }}" placeholder="{{ 'Search series, publisher or file' if vertical.groups_items else 'Search title, author or folder' }}" data-search autocomplete="off">
   </form>
   <span class="faint small">Press <span class="kbd">/</span> to search</span>
   {% if tab == 'review' and counts.review %}

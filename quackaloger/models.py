@@ -4,7 +4,7 @@ The schema is deliberately media-agnostic. Anything specific to one kind of medi
 (audiobooks today; movies, TV, ebooks later) lives in JSON columns whose shape is
 owned by that *vertical* (see :mod:`quackaloger.core.verticals`).
 
-    Source ──< Item ──< ItemFile
+    Source ──< Item ──< ItemFile         (Item >── Collection, optional)
       │          ├──< Candidate
       │          └──< LibraryEntry >── Library ──< LinkRecord
       └──────────────────────────────────┘
@@ -119,6 +119,27 @@ class Library(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utcnow)
 
 
+class Collection(SQLModel, table=True):
+    """A group of items that belong together: a comic series, later a TV show or a book series.
+
+    Optional: verticals that don't group items (audiobooks today) never create one.
+    ``key`` is stable for the group, for example ``comicvine:4050-91273`` once matched or
+    ``guess:batman|2016`` before that.
+    """
+
+    __table_args__ = (UniqueConstraint("source_id", "key", name="uq_collection_source_key"),)
+
+    id: int | None = Field(default=None, primary_key=True)
+    source_id: int = Field(foreign_key="source.id", index=True)
+    vertical: str = Field(default="", index=True)
+    key: str = Field(index=True)
+    title: str = Field(default="", index=True)
+    #: Group level metadata (series name, start year, publisher ...). Vertical-defined shape.
+    data: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON, nullable=False))
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
 class Item(SQLModel, table=True):
     __table_args__ = (UniqueConstraint("source_id", "key", name="uq_item_source_key"),)
 
@@ -142,9 +163,13 @@ class Item(SQLModel, table=True):
     overrides: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON, nullable=False))
     match_provider: str = ""
     match_id: str = ""
+    #: Optional group (series) this item belongs to.
+    collection_id: int | None = Field(default=None, index=True)
     #: Denormalized for listing/search: effective title / creator / sort key.
     title: str = Field(default="", index=True)
     creator: str = Field(default="", index=True)
+    #: Natural sort key from the vertical (series, then issue number ...).
+    sort_key: str = Field(default="", index=True)
     cover_url: str = ""
     error: str = ""
     first_seen_at: datetime = Field(default_factory=utcnow)
@@ -203,10 +228,14 @@ class LinkRecord(SQLModel, table=True):
     dest_rel: str
     #: Path relative to the source root (empty for generated files like metadata.opf).
     src_rel: str = ""
-    #: ``hardlink`` / ``symlink`` / ``copy`` / ``generated``.
+    #: ``hardlink`` / ``symlink`` / ``copy`` / ``generated`` / ``built`` (a new file made from
+    #: the source, for example a comic with metadata embedded).
     kind: str = LinkMode.HARDLINK
-    #: Hash of generated content, so unchanged sidecars are not rewritten.
+    #: Hash of generated or built content, so unchanged files are not rewritten.
     content_hash: str = ""
+    #: Shared by every item in the folder (series.json). ``item_id`` is the current owner;
+    #: ownership moves to another item instead of deleting the file while the folder is used.
+    shared: bool = False
     created_at: datetime = Field(default_factory=utcnow)
 
 
@@ -241,3 +270,15 @@ class Event(SQLModel, table=True):
 class Preference(SQLModel, table=True):
     key: str = Field(primary_key=True)
     value: Any = Field(default=None, sa_column=Column(JSON))
+
+
+class ProviderCache(SQLModel, table=True):
+    """Cached metadata provider responses, so repeat lookups cost no API requests."""
+
+    __table_args__ = (UniqueConstraint("provider", "key", name="uq_cache_provider_key"),)
+
+    id: int | None = Field(default=None, primary_key=True)
+    provider: str = Field(index=True)
+    key: str
+    value: Any = Field(default=None, sa_column=Column(JSON))
+    fetched_at: datetime = Field(default_factory=utcnow, index=True)

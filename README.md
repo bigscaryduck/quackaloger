@@ -1,8 +1,10 @@
 # Quackaloger
 
-Quackaloger turns a messy audiobook downloads folder into clean library folders for
-**Audiobookshelf** and **Book Orbit**, without touching your downloads and without using
-extra disk space.
+Quackaloger turns messy downloads folders into clean library folders, without touching
+your downloads and without using extra disk space:
+
+- **Audiobooks** for **Audiobookshelf** and **Book Orbit**.
+- **Comics** for **Komga**, **Book Orbit** and **Kavita**, matched on ComicVine.
 
 - **Hard links, not copies.** Every library file is a hard link to the download, so a
   20 GB library costs 0 GB more. Your downloads are never renamed, moved, tagged or
@@ -89,6 +91,29 @@ Open http://localhost:8080. Use `/data/downloads/audiobooks` as the download fol
    Quackaloger records every file it creates and only ever removes its own files.
 5. **Fix any time.** Change the match or edit fields and the library folders update.
 
+## Comics
+
+Add a comics download folder and a comics library (the library form has an Audiobooks /
+Comics switch). You need a free ComicVine API key, added in **Settings**.
+
+- **One file per issue.** CBZ, CBR, CB7 and PDF. Series, issue number and years come from
+  the file name, its folder and any ComicInfo.xml inside.
+- **Series first matching.** One ComicVine search per series, then the issue list, all
+  cached, so a 50 issue run costs a handful of requests and stays under ComicVine's
+  hourly limit. When ComicVine is busy, issues wait and retry on their own.
+- **Review by series.** The review list groups issues by series with Add series and
+  Ignore series. Fixing one issue's series can move its siblings too.
+- **Metadata modes** per library: *Tag when needed* (default) hard links files whose own
+  ComicInfo.xml already agrees and makes a tagged CBZ copy only for the rest; *Link only*
+  never uses extra space; *Always tag* makes a tagged copy of everything. Downloads are
+  never modified in any mode.
+- **Presets.** Komga: `Publisher/Series (Year)/Series (Year) #001.cbz` plus a Mylar style
+  `series.json`. Book Orbit and Kavita: `Series (Year)/Series (Year) #001.cbz`. Annuals
+  and collected editions (TPB, HC, GN) get their own series folders, as on ComicVine.
+- **Book Orbit tip:** make the comics library read-only in Book Orbit. When it edits a
+  CBZ it rewrites the file, which breaks the hard link and doubles the space. Quackaloger
+  flags such files as "Changed by another app" and offers Relink.
+
 ## Folder patterns
 
 Patterns use `{tokens}`, `[optional groups]` that disappear when a token inside is empty,
@@ -99,6 +124,11 @@ and `{sequence:02}` for padding. Presets:
 
 Tokens: `author`, `authors`, `title`, `subtitle`, `series`, `sequence`, `narrator`,
 `year`, `publisher`, `asin`.
+
+Comics tokens: `series`, `start_year`, `publisher`, `imprint`, `volume`, `issue`,
+`issue_title`, `cover_year`, `cover_month`, `format`, `annual`, `cv_id`. Comics libraries
+have a folder pattern and a file name pattern; `{issue:03}` gives `001`, and `1.5`
+becomes `001.5`.
 
 ## Development
 

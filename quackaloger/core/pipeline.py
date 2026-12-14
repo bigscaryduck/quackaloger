@@ -17,10 +17,11 @@ from sqlmodel import Session, select
 
 from quackaloger.core import events, linker, projector
 from quackaloger.core import prefs as prefs_mod
-from quackaloger.core.verticals import MatchCandidate, ScannedItem, get_vertical
+from quackaloger.core.verticals import MatchCandidate, RetryLater, ScannedItem, get_vertical
 from quackaloger.models import (
     ApprovalMode,
     Candidate,
+    Collection,
     EntryState,
     Item,
     ItemFile,
@@ -51,7 +52,44 @@ def refresh_display(item: Item) -> None:
     disp = vertical.display(vertical.effective(item))
     item.title = disp["title"][:300]
     item.creator = disp["creator"][:300]
+    item.sort_key = (disp.get("sort") or "")[:300]
     item.updated_at = utcnow()
+
+
+def assign_collection(session: Session, item: Item) -> None:
+    """Put the item in its group (comic series) if the vertical groups items."""
+    vertical = get_vertical(item.vertical)
+    hook = getattr(vertical, "collection_for", None)
+    if hook is None:
+        return
+    spec = hook(item, vertical.effective(item))
+    old_id = item.collection_id
+    if spec is None:
+        item.collection_id = None
+    else:
+        coll = session.exec(select(Collection).where(Collection.source_id == item.source_id,
+                                                     Collection.key == spec.key)).first()
+        if coll is None:
+            coll = Collection(source_id=item.source_id, vertical=item.vertical, key=spec.key)
+        coll.title = spec.title[:300]
+        coll.data = spec.data
+        coll.updated_at = utcnow()
+        session.add(coll)
+        session.flush()
+        item.collection_id = coll.id
+    session.add(item)
+    if old_id and old_id != item.collection_id:
+        session.flush()
+        still_used = session.exec(select(Item.id).where(Item.collection_id == old_id)).first()
+        if still_used is None:
+            old = session.get(Collection, old_id)
+            if old:
+                session.delete(old)
+
+
+def update_item(session: Session, item: Item) -> None:
+    refresh_display(item)
+    assign_collection(session, item)
 
 
 def _replace_files(session: Session, item: Item, scanned: ScannedItem) -> None:
@@ -99,6 +137,7 @@ def scan_source(session: Session, source: Source, progress: Progress | None = No
             refresh_display(item)
             session.add(item)
             session.flush()
+            assign_collection(session, item)
             _replace_files(session, item, s)
             events.record(session, f"Found “{item.title}” in {source.name}", item_id=item.id,
                           source_id=source.id)
@@ -120,7 +159,7 @@ def scan_source(session: Session, source: Source, progress: Progress | None = No
                 to_identify.append(item.id)
             elif was_missing:
                 item.status = ItemStatus.CONFIRMED if item.overrides else ItemStatus.MATCHED
-            refresh_display(item)
+            update_item(session, item)
             changed.append(item.id)
         elif item.status == ItemStatus.NEW:
             to_identify.append(item.id)
@@ -172,7 +211,7 @@ def apply_match(session: Session, item: Item, provider: str, external_id: str, d
     item.status = ItemStatus.CONFIRMED if by_user else ItemStatus.MATCHED
     item.identified_at = utcnow()
     item.error = ""
-    refresh_display(item)
+    update_item(session, item)
     session.add(item)
 
 
@@ -181,6 +220,12 @@ def identify_item(session: Session, item: Item, prefs: dict[str, Any] | None = N
     vertical = get_vertical(item.vertical)
     try:
         cands = vertical.identify(item, prefs)
+    except RetryLater as exc:
+        # Rate limited or the provider is down: stay queued, the next scan tries again.
+        item.status = ItemStatus.NEW
+        item.error = str(exc)
+        session.add(item)
+        return
     except Exception as exc:  # network errors etc.; keep the item usable
         log.exception("Identification failed for %s", item.source_rel)
         item.status = ItemStatus.ERROR
@@ -205,7 +250,8 @@ def identify_item(session: Session, item: Item, prefs: dict[str, Any] | None = N
         item.confidence = round(best.score, 4) if best else 0.0
         item.status = ItemStatus.UNMATCHED
         item.identified_at = utcnow()
-        refresh_display(item)
+        item.error = ""
+        update_item(session, item)
         session.add(item)
         events.record(session, f"No confident match for “{item.title}”", level="warn", item_id=item.id)
 
@@ -285,7 +331,7 @@ def save_overrides(session: Session, item: Item, values: dict[str, Any]) -> None
     item.overrides = overrides
     item.status = ItemStatus.CONFIRMED
     item.confidence = 1.0
-    refresh_display(item)
+    update_item(session, item)
     session.add(item)
 
 

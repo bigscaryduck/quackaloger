@@ -423,3 +423,17 @@ dl.kv dd { margin: 0; font-family: var(--mono); font-size: 12.5px; word-break: b
 .file-tags summary::-webkit-details-marker { display: none; }
 .stack-sm > * + * { margin-top: 10px; }
 .stack-sm p { margin: 0; }
+
+/* ---------- Comics ---------- */
+.preset-komga { background: #4a9fe0; }
+.preset-kavita { background: #63b67b; }
+.v-comics .cover { width: 40px; height: 60px; margin: 0 6px; }
+.v-comics .cover-lg { aspect-ratio: 2 / 3; max-width: 200px; object-fit: cover; }
+.group-row { display: flex; align-items: center; gap: 10px; padding: 9px 14px; background: var(--surface-2);
+  border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.group-row .group-title { flex: 1; min-width: 0; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.v-comics .cand img { width: 48px; height: 72px; object-fit: cover; }
+.vertical-switch { display: inline-flex; gap: 4px; padding: 4px; border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--surface); margin-top: 12px; }
+.vertical-switch a { padding: 6px 14px; border-radius: 6px; color: var(--muted); font-weight: 560; }
+.vertical-switch a.active { background: var(--accent-soft); color: var(--text); }

@@ -37,7 +37,8 @@ def _format_value(value: Any, width: str | None) -> str:
         value = ", ".join(str(v) for v in value if v)
     text = str(value).strip()
     if width and text:
-        m = re.fullmatch(r"(\d+)(\.\d+)?", text)
+        # Pad the leading whole number: 5 -> 005, 1.5 -> 001.5, 1.MU -> 001.MU, 12a -> 012a.
+        m = re.fullmatch(r"(\d+)((?:\.\d+)?(?:[.]?[A-Za-z]{1,4})?)", text)
         if m:
             text = m.group(1).zfill(int(width)) + (m.group(2) or "")
     return text
