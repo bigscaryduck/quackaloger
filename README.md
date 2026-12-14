@@ -65,7 +65,7 @@ they don't work.
 
 ```bash
 # in an Ubuntu (WSL) terminal
-git clone -b claude/project-thread-j9e0o3 https://github.com/bigscaryduck/quackaloger.git
+git clone https://github.com/bigscaryduck/quackaloger.git
 cd quackaloger
 mkdir -p ~/quack-data/downloads/audiobooks ~/quack-data/media
 cp -r "/mnt/c/Users/<you>/Audiobooks/Some Book" ~/quack-data/downloads/audiobooks/
