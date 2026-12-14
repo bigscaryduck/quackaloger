@@ -10,7 +10,7 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from quackaloger import __version__
+from quackaloger import __version__, build_info
 from quackaloger.config import get_settings
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -70,6 +70,11 @@ def create_app() -> FastAPI:
 
     @app.get("/healthz", include_in_schema=False)
     def healthz() -> JSONResponse:
-        return JSONResponse({"ok": True, "version": __version__})
+        b = build_info()
+        return JSONResponse({"ok": True, "version": __version__, "commit": b["commit"], "built": b["built"]})
+
+    @app.get("/version", include_in_schema=False)
+    def version() -> JSONResponse:
+        return JSONResponse(build_info())
 
     return app

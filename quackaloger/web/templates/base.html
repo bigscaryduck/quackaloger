@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Quackaloger{% endblock %} · Quackaloger</title>
   <link rel="icon" href="/static/duck.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/static/app.css?v={{ version }}">
-  <script src="/static/htmx.min.js?v={{ version }}" defer></script>
-  <script src="/static/app.js?v={{ version }}" defer></script>
+  <link rel="stylesheet" href="/static/app.css?v={{ asset_v }}">
+  <script src="/static/htmx.min.js?v={{ asset_v }}" defer></script>
+  <script src="/static/app.js?v={{ asset_v }}" defer></script>
 </head>
 <body hx-boost="false">
 <div class="shell">
@@ -39,7 +39,7 @@
       <a href="/activity" class="nav-link {% if page == 'activity' %}active{% endif %}">{% include "icons/pulse.svg" %}<span>Activity</span></a>
       <a href="/settings" class="nav-link {% if page == 'settings' %}active{% endif %}">{% include "icons/gear.svg" %}<span>Settings</span></a>
     </nav>
-    <div class="sidebar-foot">v{{ version }}</div>
+    <div class="sidebar-foot" title="Version · commit · build time">{{ build.label }}</div>
   </aside>
 
   <main class="main">

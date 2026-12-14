@@ -72,6 +72,7 @@
   <div class="card-body">
     <dl class="kv">
       <dt>Version</dt><dd>{{ version }}</dd>
+      <dt>Build</dt><dd>{% if build.commit %}<a class="link mono" href="https://github.com/bigscaryduck/quackaloger/commit/{{ build.commit }}" target="_blank" rel="noopener">{{ build.commit }}</a>{% if build.built %} · {{ build.label.split(' · ')[-1] }}{% endif %}{% else %}<span class="muted">Running from source (no build info)</span>{% endif %}</dd>
       <dt>Config and database</dt><dd>{{ settings.config_dir }}</dd>
       <dt>Folder picker roots</dt><dd>{{ settings.browse_root_list | join(", ") }}</dd>
       <dt>File watching</dt><dd>{{ "polling (right for Unraid user shares)" if settings.watch_polling else "inotify" }}</dd>

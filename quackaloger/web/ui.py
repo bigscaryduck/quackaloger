@@ -14,7 +14,7 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy import func
 from sqlmodel import Session, select
 
-from quackaloger import __version__
+from quackaloger import COMMIT, __version__, build_info
 from quackaloger.core.verticals import all_verticals, get_vertical
 from quackaloger.models import EntryState, Item, ItemStatus, Job, Library, LibraryEntry, Source, SyncState
 
@@ -79,7 +79,7 @@ def _provider(v: Any) -> str:
 
 TEMPLATES.env.filters.update(link_label=lambda m: LINK_LABELS.get(str(getattr(m, "value", m)), str(m)), ago=_ago, duration=_duration, size=_size, pct=_pct, conf=_conf_class,
                              tojson_attr=lambda v: json.dumps(v), provider=_provider)
-TEMPLATES.env.globals.update(version=__version__, ItemStatus=ItemStatus, EntryState=EntryState, SyncState=SyncState)
+TEMPLATES.env.globals.update(version=__version__, build=build_info(), asset_v=COMMIT or __version__, ItemStatus=ItemStatus, EntryState=EntryState, SyncState=SyncState)
 
 
 def nav_context(session: Session) -> dict[str, Any]:

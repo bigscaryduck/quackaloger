@@ -266,3 +266,17 @@ def test_settings_save_ai_key_masked_and_ask_ai(client, env, fake_audible, monke
     assert len(fake.calls) == 1
     page = client.get(f"/items/{item.id}")
     assert "AI suggestion" in page.text and "Folder code matches" in page.text
+
+
+def test_version_endpoint_and_build_label(client, monkeypatch):
+    import quackaloger
+
+    r = client.get("/version").json()
+    assert r["version"] == quackaloger.__version__
+    assert client.get("/healthz").json()["ok"] is True
+
+    monkeypatch.setattr(quackaloger, "COMMIT", "abc1234")
+    monkeypatch.setattr(quackaloger, "BUILD_DATE", "2026-12-14T17:52:03.000Z")
+    info = quackaloger.build_info()
+    assert info["label"] == f"v{quackaloger.__version__} · abc1234 · Dec 14 2026 17:52 UTC"
+    assert "Version" in client.get("/settings").text
