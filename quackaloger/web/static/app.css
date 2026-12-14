@@ -236,6 +236,7 @@ p { margin: 0 0 8px; }
 .tab.review .count.has { background: var(--accent); color: var(--accent-ink); }
 .tab.problems .count.has { background: var(--danger-soft); color: var(--danger); }
 .toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
+.toolbar-end { margin-left: auto; }
 .search { position: relative; flex: 1; max-width: 360px; min-width: 200px; }
 .search .icon { position: absolute; left: 10px; top: 8px; color: var(--faint); width: 17px; height: 17px; }
 .search input, .search input[type=search] { padding-left: 34px; }
@@ -420,3 +421,5 @@ dl.kv dd { margin: 0; font-family: var(--mono); font-size: 12.5px; word-break: b
 .file-tags summary::before { content: '▶'; font-size: 9px; color: var(--faint); margin-right: 4px; align-self: center; }
 .file-tags[open] summary::before { content: '▼'; }
 .file-tags summary::-webkit-details-marker { display: none; }
+.stack-sm > * + * { margin-top: 10px; }
+.stack-sm p { margin: 0; }

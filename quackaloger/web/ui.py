@@ -125,9 +125,12 @@ def redirect(url: str, message: str | None = None, kind: str = "ok") -> Redirect
     return resp
 
 
-def toast(resp: Response, message: str, kind: str = "ok") -> Response:
-    """Attach a toast to an HTMX response."""
-    resp.headers["HX-Trigger"] = json.dumps({"toast": {"message": message, "kind": kind}})
+def toast(resp: Response, message: str, kind: str = "ok", jobs_started: bool = False) -> Response:
+    """Attach a toast to an HTMX response. ``jobs_started`` makes the job bar poll now."""
+    events: dict[str, Any] = {"toast": {"message": message, "kind": kind}}
+    if jobs_started:
+        events["jobs-started"] = True
+    resp.headers["HX-Trigger"] = json.dumps(events)
     return resp
 
 

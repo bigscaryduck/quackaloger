@@ -247,6 +247,14 @@ def row_action(request: Request, lib_id: int, item_id: int, action: str, session
     """One-click approve / ignore from a list row (HTMX swaps the row out)."""
     lib = _lib(session, lib_id)
     item = session.get(Item, item_id)
+    if item and action == "reidentify":
+        jobs.submit_identify([item.id], f"Look up “{item.title}” again")
+        msg = f"Looking up “{item.title}” again"
+        if is_htmx(request):
+            from fastapi.responses import HTMLResponse
+
+            return toast(HTMLResponse(""), msg, jobs_started=True)
+        return redirect(f"/libraries/{lib.id}", msg)
     state = {"approve": EntryState.APPROVED, "ignore": EntryState.IGNORED, "pending": EntryState.PENDING}.get(action)
     if not item or not state:
         raise HTTPException(404)

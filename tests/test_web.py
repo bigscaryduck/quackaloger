@@ -159,3 +159,62 @@ def test_review_shows_original_files_and_tag_modal(client, env, fake_audible):  
     assert "Length" in modal.text
 
     assert "Library folder" in client.get(f"/libraries/{lib.id}?tab=library").text
+
+
+def test_look_up_again_from_review(client, env, fake_audible):  # noqa: F811
+    from quackaloger.models import Job
+
+    build_downloads(env["downloads"])
+    r = client.post("/libraries", data={
+        "vertical": "audiobooks", "name": "Orbit", "new_source_path": str(env["downloads"]),
+        "preset": "bookorbit", "output_path": str(env["media"] / "orbit"), "link_mode": "hardlink",
+        "approval_mode": "manual", "auto_threshold": "90", "pattern": "", "on_source_removed": "keep",
+    }, follow_redirects=False)
+    assert r.status_code == 303
+    _wait_jobs()
+    with session_scope() as s:
+        lib = s.exec(select(Library)).one()
+        item = s.exec(select(Item).where(Item.title == "The Final Empire")).one()
+
+    page = client.get(f"/libraries/{lib.id}?tab=review")
+    assert "Look up all again" in page.text
+    assert f"/items/{item.id}/reidentify" in page.text
+
+    r = client.post(f"/libraries/{lib.id}/items/{item.id}/reidentify", headers={"HX-Request": "true"})
+    assert r.status_code == 200 and "jobs-started" in r.headers["HX-Trigger"]
+    _wait_jobs()
+
+    r = client.post(f"/libraries/{lib.id}/bulk", data={"action": "reidentify", "all_in_tab": "1", "tab": "review"},
+                    follow_redirects=False)
+    assert r.status_code == 303
+    _wait_jobs()
+    with session_scope() as s:
+        assert len(s.exec(select(Job).where(Job.kind == "identify")).all()) == 2
+
+
+def test_item_page_offers_split_and_merge(client, env, fake_audible):  # noqa: F811
+    from tests.audio import make_mp3
+
+    folder = env["downloads"] / "Two Short Books"
+    make_mp3(folder / "First Story.mp3", seconds=1, album="Collection")
+    make_mp3(folder / "Second Story.mp3", seconds=1, album="Collection")
+    r = client.post("/libraries", data={
+        "vertical": "audiobooks", "name": "ABS", "new_source_path": str(env["downloads"]),
+        "preset": "audiobookshelf", "output_path": str(env["media"] / "abs"), "link_mode": "hardlink",
+        "approval_mode": "manual", "auto_threshold": "90", "pattern": "", "on_source_removed": "keep",
+    }, follow_redirects=False)
+    assert r.status_code == 303
+    _wait_jobs()
+    with session_scope() as s:
+        item = s.exec(select(Item)).one()
+    page = client.get(f"/items/{item.id}")
+    assert "Split into separate books" in page.text and "Merge into one book" not in page.text
+
+    r = client.post(f"/items/{item.id}/layout", data={"mode": "split", "back": "/"}, follow_redirects=False)
+    assert r.status_code == 303
+    _wait_jobs()
+    with session_scope() as s:
+        items = s.exec(select(Item)).all()
+    assert len(items) == 2
+    page = client.get(f"/items/{items[0].id}")
+    assert "Merge into one book" in page.text and "Use automatic detection" in page.text
