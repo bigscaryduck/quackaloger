@@ -1,0 +1,154 @@
+{% extends "base.html" %}
+{% from "_macros.html" import conf, status_chip, entry_chip, preset_chip %}
+{% block title %}{{ display.title }}{% endblock %}
+{% set back = request.query_params.get('back') %}
+{% block content %}
+<div class="crumbs">
+  {% if back %}<a href="{{ back }}">{% include "icons/back.svg" %}Back to list</a>{% else %}<a href="/">{% include "icons/back.svg" %}Overview</a>{% endif %}
+</div>
+
+<section class="item-hero">
+  <img class="cover-lg" src="/items/{{ item.id }}/cover" alt="Cover of {{ display.title }}">
+  <div style="min-width:0">
+    <div class="row" style="gap:8px; margin-bottom:10px; flex-wrap:wrap">
+      {{ status_chip(item) }}
+      {% if item.status in ('matched',) %}{{ conf(item.confidence) }}{% endif %}
+      {% for i in issues %}<span class="chip chip-warn">{{ i }}</span>{% endfor %}
+    </div>
+    <h1>{{ display.title }}</h1>
+    {% if meta.subtitle %}<div class="subtitle">{{ meta.subtitle }}</div>{% endif %}
+    <div class="meta-line">
+      <span>by <b>{{ display.creator }}</b></span>
+      {% if display.people_line %}<span>read by <b>{{ display.people_line }}</b></span>{% endif %}
+      {% if display.series_line %}<span>series <b class="t-series">{{ display.series_line }}</b></span>{% endif %}
+      {% if meta.year %}<span><b>{{ meta.year }}</b></span>{% endif %}
+      {% if meta.duration_s %}<span>{{ meta.duration_s | duration }}</span>{% endif %}
+      {% if item.match_id %}<span class="mono faint">{{ item.match_provider | upper }} {{ item.match_id }}</span>{% endif %}
+    </div>
+    <div class="meta-line small"><span class="mono faint" title="Download folder">{{ source.path }}/{{ item.source_rel }}</span></div>
+  </div>
+  <div class="hero-actions">
+    {% set any_pending = placements | selectattr('entry') | rejectattr('entry.state', 'equalto', 'approved') | list %}
+    {% if placements and (any_pending or placements | rejectattr('entry') | list) %}
+    <form method="post" action="/items/{{ item.id }}/decide{{ '?back=' ~ back if back }}">
+      <input type="hidden" name="action" value="approve">
+      <button class="btn btn-ok btn-lg" style="width:100%">{% include "icons/check.svg" %}Add to {{ 'all libraries' if placements | length > 1 else placements[0].lib.name }}</button>
+    </form>
+    {% endif %}
+    <form method="post" action="/items/{{ item.id }}/reidentify"><button class="btn" style="width:100%">{% include "icons/refresh.svg" %}Look it up again</button></form>
+    {% if item.overrides %}
+    <form method="post" action="/items/{{ item.id }}/revert"><button class="btn btn-ghost" style="width:100%">{% include "icons/undo.svg" %}Undo my edits</button></form>
+    {% endif %}
+  </div>
+</section>
+
+<div class="layout-2">
+  <div class="stack">
+    <section class="card" id="match">
+      <div class="card-head">
+        <div><h2>Is this the right book?</h2>
+          <div class="muted small">Pick the correct match, search again, or paste an ASIN from audible.com.</div></div>
+      </div>
+      <div class="card-body" style="border-bottom: 1px solid var(--border)">
+        <form class="grid" style="grid-template-columns: 1fr 1fr auto; gap: 8px" hx-post="/items/{{ item.id }}/search" hx-target="#candidates" hx-indicator="#search-spin">
+          <input type="text" name="title" value="{{ search_defaults.title }}" placeholder="Title">
+          <input type="text" name="author" value="{{ search_defaults.author }}" placeholder="Author">
+          <button class="btn">{% include "icons/search.svg" %}Search<span id="search-spin" class="spinner htmx-indicator" style="display:none"></span></button>
+        </form>
+        <form class="input-group" style="margin-top: 8px" method="post" action="/items/{{ item.id }}/asin{{ '?back=' ~ back if back }}">
+          <input type="text" class="mono" name="external_id" placeholder="Or paste an ASIN, like B002UZMLXM" pattern="[A-Za-z0-9]{10}" title="10 letters or digits">
+          <button class="btn" name="approve" value="0">Use ASIN</button>
+        </form>
+      </div>
+      <div id="candidates">{% include "partials/candidates.html" %}</div>
+    </section>
+
+    <section class="card" id="details">
+      <div class="card-head">
+        <div><h2>Details</h2><div class="muted small">Edit anything. Your edits win over the match and are kept when you rescan.</div></div>
+      </div>
+      <form class="card-body" method="post" action="/items/{{ item.id }}/metadata{{ '?back=' ~ back if back }}">
+        <div class="fields">
+          {% for f, value, edited in fields %}
+          <div class="field {{ 'wide' if f.wide }} {{ 'edited' if edited }}">
+            <label for="f-{{ f.name }}">{{ f.label }}</label>
+            {% if f.kind == 'textarea' %}
+            <textarea id="f-{{ f.name }}" name="{{ f.name }}">{{ value }}</textarea>
+            {% else %}
+            <input type="text" id="f-{{ f.name }}" name="{{ f.name }}" value="{{ value }}" {% if f.name == 'asin' %}class="mono"{% endif %}>
+            {% endif %}
+            {% if f.help %}<div class="hint">{{ f.help }}</div>{% endif %}
+          </div>
+          {% endfor %}
+        </div>
+        <div class="actions" style="justify-content:flex-end">
+          <button class="btn" name="approve" value="0">Save</button>
+          <button class="btn btn-primary" name="approve" value="1">{% include "icons/check.svg" %}Save and add to libraries</button>
+        </div>
+      </form>
+    </section>
+  </div>
+
+  <div class="stack">
+    <section class="card">
+      <div class="card-head"><h2>Where it goes</h2></div>
+      {% for p in placements %}
+      <div class="place">
+        <div class="row" style="justify-content: space-between; flex-wrap: wrap; gap: 8px">
+          <a href="/libraries/{{ p.lib.id }}"><b>{{ p.lib.name }}</b></a>
+          {{ entry_chip(p.entry) }}
+        </div>
+        {% if p.error %}<div class="error-text">{{ p.error }}</div>
+        {% else %}<div class="path">{{ p.lib.output_path }}/{{ p.folder }}/</div>{% endif %}
+        {% if p.entry and p.entry.sync_error %}<div class="callout callout-error small">{% include "icons/alert.svg" %}<div>{{ p.entry.sync_error }}</div></div>{% endif %}
+        {% if p.files %}
+        <details>
+          <summary>{{ p.files | length }} files</summary>
+          <ul class="tree">
+            {% for f in p.files %}<li title="{{ f.dest_rel }}">{{ f.dest_rel[p.folder | length + 1:] if f.dest_rel.startswith(p.folder) else f.dest_rel }}{% if f.content is not none %} <span class="faint">(generated)</span>{% endif %}</li>{% endfor %}
+          </ul>
+        </details>
+        {% endif %}
+        <div class="actions" style="margin-top:10px">
+          {% if not p.entry or p.entry.state != 'approved' %}
+          <form method="post" action="/items/{{ item.id }}/decide{{ '?back=' ~ back if back }}"><input type="hidden" name="library_id" value="{{ p.lib.id }}"><button class="btn btn-sm btn-ok" name="action" value="approve">Add here</button></form>
+          {% endif %}
+          {% if not p.entry or p.entry.state != 'ignored' %}
+          <form method="post" action="/items/{{ item.id }}/decide{{ '?back=' ~ back if back }}"><input type="hidden" name="library_id" value="{{ p.lib.id }}"><button class="btn btn-sm btn-ghost" name="action" value="ignore">{{ 'Remove and ignore' if p.entry and p.entry.state == 'approved' else 'Ignore here' }}</button></form>
+          {% endif %}
+          {% if p.entry and p.entry.state != 'pending' %}
+          <form method="post" action="/items/{{ item.id }}/decide{{ '?back=' ~ back if back }}"><input type="hidden" name="library_id" value="{{ p.lib.id }}"><button class="btn btn-sm btn-ghost" name="action" value="pending">Back to review</button></form>
+          {% endif %}
+        </div>
+      </div>
+      {% else %}
+      <div class="card-body muted">No library uses this download folder yet.</div>
+      {% endfor %}
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>Source files</h2><span class="muted small">{{ media_files | length }} audio · read only</span></div>
+      <ul class="files">
+        {% set ns = namespace(group=None) %}
+        {% for f in files %}
+          {% if f.group != ns.group and f.group %}<li class="group">{{ f.group }}</li>{% endif %}
+          {% set ns.group = f.group %}
+          <li><span class="name" title="{{ f.rel_path }}">{{ f.rel_path.split('/')[-1] }}</span>
+            {% if f.role != 'media' %}<span class="chip">{{ f.role }}</span>{% endif %}
+            <span class="faint nowrap">{{ f.duration_s | duration }}</span>
+            <span class="faint nowrap">{{ f.size | size }}</span></li>
+        {% endfor %}
+      </ul>
+    </section>
+
+    {% if events %}
+    <section class="card">
+      <div class="card-head"><h2>History</h2></div>
+      <ul class="feed">
+        {% for e in events %}<li><span class="dot dot-{{ e.level }}"></span><span>{{ e.message }}</span><span class="when">{{ e.ts | ago }}</span></li>{% endfor %}
+      </ul>
+    </section>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

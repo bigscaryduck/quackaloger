@@ -4,36 +4,52 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "quackaloger"
-version = "1.0.0"
-description = "Organize audiobook libraries for Audiobookshelf"
-requires-python = ">=3.10"
+version = "2.0.0"
+description = "Self-hosted media organizer that builds hard-linked libraries for Audiobookshelf, Book Orbit and friends"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
 dependencies = [
-    "mutagen",
-    "requests",
-    "PyYAML",
-    "openai",
-    "anthropic>=0.40.0",
-    "rich",
-    "questionary",
-    "pyfiglet",
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "jinja2>=3.1",
+    "python-multipart>=0.0.9",
+    "sqlmodel>=0.0.22",
+    "sqlalchemy>=2.0",
+    "alembic>=1.13",
+    "pydantic-settings>=2.4",
+    "httpx>=0.27",
+    "mutagen>=1.47",
+    "watchfiles>=0.24",
+    "apscheduler>=3.10,<4",
 ]
 
 [project.optional-dependencies]
-web = [
-    "fastapi",
-    "uvicorn[standard]",
-    "jinja2",
-    "python-multipart",
-    "watchdog",
-]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[project.scripts]
+quackaloger = "quackaloger.__main__:main"
 
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["quackaloger*"]
 
 [tool.setuptools.package-data]
-"quackaloger.web" = ["templates/*.html", "static/*"]
+"quackaloger.web" = ["templates/*.html", "templates/partials/*.html", "templates/icons/*.svg", "static/*"]
+"quackaloger" = ["migrations/*.py", "migrations/*.mako", "migrations/versions/*.py"]
 
-[project.scripts]
-quackaloger = "quackaloger.cli:main"
-quackaloger-web = "quackaloger.web.app:main"
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+# FastAPI's Depends()/Form() defaults are the idiomatic pattern.
+ignore = ["B008", "E501"]
+
+[tool.ruff.lint.per-file-ignores]
+"quackaloger/migrations/versions/*" = ["E", "F", "I", "UP"]

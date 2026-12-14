@@ -1,0 +1,319 @@
+"""Business logic: scan -> identify -> decide (approval) -> project.
+
+Everything that changes state goes through here so the web routes, the folder
+watcher and the scheduler all behave the same way.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from collections.abc import Callable, Iterable
+from dataclasses import asdict
+from typing import Any
+
+from sqlmodel import Session, select
+
+from quackaloger.core import events, projector
+from quackaloger.core import prefs as prefs_mod
+from quackaloger.core.verticals import MatchCandidate, ScannedItem, get_vertical
+from quackaloger.models import (
+    ApprovalMode,
+    Candidate,
+    EntryState,
+    Item,
+    ItemFile,
+    ItemStatus,
+    Library,
+    LibraryEntry,
+    Source,
+    utcnow,
+)
+
+log = logging.getLogger(__name__)
+
+Progress = Callable[[int, int, str], None]
+Logger = Callable[[str], None]
+
+
+def _noop_progress(i: int, total: int, msg: str) -> None:  # pragma: no cover
+    pass
+
+
+# ---------------------------------------------------------------------------
+# Item bookkeeping
+# ---------------------------------------------------------------------------
+
+def refresh_display(item: Item) -> None:
+    vertical = get_vertical(item.vertical)
+    disp = vertical.display(vertical.effective(item))
+    item.title = disp["title"][:300]
+    item.creator = disp["creator"][:300]
+    item.updated_at = utcnow()
+
+
+def _replace_files(session: Session, item: Item, scanned: ScannedItem) -> None:
+    for f in session.exec(select(ItemFile).where(ItemFile.item_id == item.id)).all():
+        session.delete(f)
+    for f in scanned.files:
+        session.add(ItemFile(item_id=item.id, **asdict(f)))
+
+
+def libraries_for_source(session: Session, source_id: int) -> list[Library]:
+    return list(session.exec(select(Library).where(Library.source_id == source_id)).all())
+
+
+# ---------------------------------------------------------------------------
+# Scanning
+# ---------------------------------------------------------------------------
+
+def scan_source(session: Session, source: Source, progress: Progress | None = None,
+                say: Logger | None = None) -> dict[str, Any]:
+    """Walk the source, upsert items. Returns ids of items that need identification."""
+    progress = progress or _noop_progress
+    say = say or (lambda m: None)
+    vertical = get_vertical(source.vertical)
+    prefs = prefs_mod.get_all(session)
+    settle = float(prefs.get("settle_seconds", 120))
+
+    say(f"Scanning {source.path}")
+    scanned = vertical.scan(source.path, progress)
+    say(f"Found {len(scanned)} {vertical.item_noun_plural}")
+
+    existing = {i.key: i for i in session.exec(select(Item).where(Item.source_id == source.id)).all()}
+    seen: set[str] = set()
+    to_identify: list[int] = []
+    changed: list[int] = []
+    now = time.time()
+
+    for s in scanned:
+        seen.add(s.key)
+        item = existing.get(s.key)
+        settling = bool(s.detected.get("incomplete")) or (now - s.newest_mtime) < settle
+        if item is None:
+            item = Item(source_id=source.id, vertical=source.vertical, key=s.key, source_rel=s.source_rel,
+                        detected=s.detected, fingerprint=s.fingerprint,
+                        status=ItemStatus.WAITING if settling else ItemStatus.NEW)
+            refresh_display(item)
+            session.add(item)
+            session.flush()
+            _replace_files(session, item, s)
+            events.record(session, f"Found “{item.title}” in {source.name}", item_id=item.id,
+                          source_id=source.id)
+            if not settling:
+                to_identify.append(item.id)
+            continue
+
+        item.last_seen_at = utcnow()
+        if item.fingerprint != s.fingerprint or item.status in (ItemStatus.MISSING, ItemStatus.WAITING):
+            was_missing = item.status == ItemStatus.MISSING
+            item.detected = s.detected
+            item.fingerprint = s.fingerprint
+            item.source_rel = s.source_rel
+            _replace_files(session, item, s)
+            if settling:
+                item.status = ItemStatus.WAITING
+            elif item.status in (ItemStatus.WAITING, ItemStatus.MISSING, ItemStatus.NEW, ItemStatus.ERROR) or not item.match_id:
+                item.status = ItemStatus.NEW
+                to_identify.append(item.id)
+            elif was_missing:
+                item.status = ItemStatus.CONFIRMED if item.overrides else ItemStatus.MATCHED
+            refresh_display(item)
+            changed.append(item.id)
+        elif item.status == ItemStatus.NEW:
+            to_identify.append(item.id)
+        session.add(item)
+
+    missing = 0
+    for key, item in existing.items():
+        if key not in seen and item.status != ItemStatus.MISSING:
+            item.status = ItemStatus.MISSING
+            session.add(item)
+            changed.append(item.id)
+            missing += 1
+            events.record(session, f"“{item.title}” is no longer in {source.name}", level="warn",
+                          item_id=item.id, source_id=source.id)
+    source.last_scan_at = utcnow()
+    session.add(source)
+    session.commit()
+    if missing:
+        say(f"{missing} no longer in the source folder")
+    waiting = sum(1 for s in scanned if s.detected.get("incomplete") or (now - s.newest_mtime) < settle)
+    if waiting:
+        say(f"{waiting} still downloading or settling; will check again shortly")
+    return {"to_identify": to_identify, "changed": changed, "waiting": waiting, "total": len(scanned)}
+
+
+# ---------------------------------------------------------------------------
+# Identification
+# ---------------------------------------------------------------------------
+
+def _store_candidates(session: Session, item: Item, cands: Iterable[MatchCandidate]) -> None:
+    for c in session.exec(select(Candidate).where(Candidate.item_id == item.id)).all():
+        session.delete(c)
+    for c in list(cands)[:15]:
+        data = dict(c.data)
+        if c.cover_url:
+            data["cover_url"] = c.cover_url
+        session.add(Candidate(item_id=item.id, provider=c.provider, external_id=c.external_id,
+                              score=round(c.score, 4), data=data))
+
+
+def apply_match(session: Session, item: Item, provider: str, external_id: str, data: dict[str, Any],
+                score: float, *, by_user: bool) -> None:
+    clean = {k: v for k, v in data.items() if k not in ("why", "cover_url")}
+    item.matched = clean
+    item.match_provider = provider
+    item.match_id = external_id
+    item.cover_url = data.get("cover_url", "") or item.cover_url
+    item.confidence = 1.0 if by_user else round(score, 4)
+    item.status = ItemStatus.CONFIRMED if by_user else ItemStatus.MATCHED
+    item.identified_at = utcnow()
+    item.error = ""
+    refresh_display(item)
+    session.add(item)
+
+
+def identify_item(session: Session, item: Item, prefs: dict[str, Any] | None = None) -> None:
+    prefs = prefs or prefs_mod.get_all(session)
+    vertical = get_vertical(item.vertical)
+    try:
+        cands = vertical.identify(item, prefs)
+    except Exception as exc:  # network errors etc.; keep the item usable
+        log.exception("Identification failed for %s", item.source_rel)
+        item.status = ItemStatus.ERROR
+        item.error = f"Lookup failed: {exc}"
+        session.add(item)
+        return
+    _store_candidates(session, item, cands)
+    best = cands[0] if cands else None
+    if item.status == ItemStatus.CONFIRMED:
+        session.add(item)
+        return
+    if best and best.score >= float(prefs.get("min_match_score", 0.5)):
+        data = dict(best.data)
+        if best.cover_url:
+            data["cover_url"] = best.cover_url
+        apply_match(session, item, best.provider, best.external_id, data, best.score, by_user=False)
+        events.record(session, f"Matched “{item.title}” ({int(best.score * 100)}%)", item_id=item.id)
+    else:
+        item.matched = {}
+        item.match_provider = ""
+        item.match_id = ""
+        item.confidence = round(best.score, 4) if best else 0.0
+        item.status = ItemStatus.UNMATCHED
+        item.identified_at = utcnow()
+        refresh_display(item)
+        session.add(item)
+        events.record(session, f"No confident match for “{item.title}”", level="warn", item_id=item.id)
+
+
+# ---------------------------------------------------------------------------
+# Approval
+# ---------------------------------------------------------------------------
+
+def is_auto_approvable(item: Item, library: Library) -> bool:
+    if library.approval_mode != ApprovalMode.AUTO:
+        return False
+    if item.status == ItemStatus.CONFIRMED:
+        return True
+    return item.status == ItemStatus.MATCHED and item.confidence >= library.auto_threshold
+
+
+def ensure_entries(session: Session, item: Item, libraries: list[Library] | None = None) -> list[LibraryEntry]:
+    """Create/refresh the item's entry in every library built from its source."""
+    libraries = libraries if libraries is not None else libraries_for_source(session, item.source_id)
+    entries = []
+    for lib in libraries:
+        entry = session.exec(select(LibraryEntry).where(LibraryEntry.library_id == lib.id,
+                                                         LibraryEntry.item_id == item.id)).first()
+        if entry is None:
+            entry = LibraryEntry(library_id=lib.id, item_id=item.id)
+        if item.status in (ItemStatus.WAITING, ItemStatus.NEW):
+            pass
+        elif entry.state == EntryState.PENDING and entry.decided_by != "user" and is_auto_approvable(item, lib):
+            entry.state = EntryState.APPROVED
+            entry.decided_by = "auto"
+            entry.decided_at = utcnow()
+        session.add(entry)
+        entries.append(entry)
+    return entries
+
+
+def decide(session: Session, item: Item, state: EntryState, library_ids: Iterable[int] | None = None) -> int:
+    """Approve / ignore / reset an item in some or all of its libraries, then sync."""
+    libs = libraries_for_source(session, item.source_id)
+    if library_ids is not None:
+        wanted = set(library_ids)
+        libs = [lib for lib in libs if lib.id in wanted]
+    n = 0
+    for entry in ensure_entries(session, item, libs):
+        entry.state = state
+        entry.decided_by = "user"
+        entry.decided_at = utcnow()
+        session.add(entry)
+        n += 1
+    session.flush()
+    for lib in libs:
+        entry = session.exec(select(LibraryEntry).where(LibraryEntry.library_id == lib.id,
+                                                         LibraryEntry.item_id == item.id)).one()
+        projector.sync_entry(session, lib, entry, item)
+    session.commit()
+    return n
+
+
+def resync_item(session: Session, item: Item) -> None:
+    for lib in libraries_for_source(session, item.source_id):
+        entry = session.exec(select(LibraryEntry).where(LibraryEntry.library_id == lib.id,
+                                                         LibraryEntry.item_id == item.id)).first()
+        if entry:
+            projector.sync_entry(session, lib, entry, item)
+    session.commit()
+
+
+def save_overrides(session: Session, item: Item, values: dict[str, Any]) -> None:
+    """Store user edits as overrides (only fields that differ from the automatic value)."""
+    vertical = get_vertical(item.vertical)
+    base_item = Item(**{**item.model_dump(), "overrides": {}})
+    base = vertical.effective(base_item)
+    overrides = {}
+    for k, v in values.items():
+        if v != base.get(k) and not (v in ("", []) and base.get(k) in (None, "", [])):
+            overrides[k] = v
+    item.overrides = overrides
+    item.status = ItemStatus.CONFIRMED
+    item.confidence = 1.0
+    refresh_display(item)
+    session.add(item)
+
+
+# ---------------------------------------------------------------------------
+# Full passes used by jobs
+# ---------------------------------------------------------------------------
+
+def process_source(session: Session, source: Source, progress: Progress | None = None,
+                   say: Logger | None = None) -> dict[str, Any]:
+    """Scan, identify what's new, decide, and sync every library of the source."""
+    say = say or (lambda m: None)
+    result = scan_source(session, source, progress, say)
+    prefs = prefs_mod.get_all(session)
+    ids = result["to_identify"]
+    if ids:
+        say(f"Identifying {len(ids)} new or changed {get_vertical(source.vertical).item_noun_plural}")
+    for i, item_id in enumerate(ids, start=1):
+        item = session.get(Item, item_id)
+        if progress:
+            progress(i, len(ids), item.title)
+        identify_item(session, item, prefs)
+        session.commit()
+
+    libs = libraries_for_source(session, source.id)
+    for item in session.exec(select(Item).where(Item.source_id == source.id)).all():
+        ensure_entries(session, item, libs)
+    session.commit()
+
+    for lib in libs:
+        r = projector.sync_library(session, lib)
+        if r.created or r.removed or r.errors:
+            say(f"{lib.name}: {r.created} files linked, {r.removed} removed, {len(r.errors)} problems")
+    return result

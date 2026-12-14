@@ -37,3 +37,10 @@ config.yaml
 Thumbs.db
 Desktop.ini
 .DS_Store
+
+# Local dev state
+_config/
+_data/
+*.db
+*.db-journal
+.ruff_cache/

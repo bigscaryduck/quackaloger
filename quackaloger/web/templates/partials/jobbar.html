@@ -1,0 +1,15 @@
+{% if jobs %}
+<div class="jobbar">
+  {% for job in jobs %}
+  <div class="job-pill">
+    <span class="spinner"></span>
+    <span class="title">{{ job.title }}</span>
+    <span class="msg">{{ job.message or ("Waiting to start" if job.status == "queued" else "Working") }}</span>
+    {% if job.total %}
+    <span class="small muted nowrap">{{ job.progress }} / {{ job.total }}</span>
+    <span class="progress"><i style="width: {{ (100 * job.progress / job.total) | round | int }}%"></i></span>
+    {% endif %}
+  </div>
+  {% endfor %}
+</div>
+{% endif %}

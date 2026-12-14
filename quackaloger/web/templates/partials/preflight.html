@@ -1,0 +1,8 @@
+{% if result %}
+<div class="callout {{ 'callout-ok' if result.ok else 'callout-error' }}">
+  {% if result.ok %}{% include "icons/check.svg" %}{% else %}{% include "icons/alert.svg" %}{% endif %}
+  <div><b>{{ result.message }}</b>{% if result.hint %}<span class="muted">{{ result.hint }}</span>{% endif %}</div>
+</div>
+{% else %}
+<div class="callout">{% include "icons/link.svg" %}<div class="muted">Pick a download folder and an output folder and we'll test that links work between them.</div></div>
+{% endif %}

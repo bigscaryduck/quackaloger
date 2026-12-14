@@ -1,0 +1,111 @@
+"""Smoke-test every page and the main flows through the HTTP layer."""
+
+from __future__ import annotations
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlmodel import select
+
+from quackaloger.db import session_scope
+from quackaloger.models import EntryState, Item, Library, LibraryEntry
+from tests.fixtures import build_downloads
+from tests.test_pipeline import fake_audible  # noqa: F401  (fixture)
+
+
+@pytest.fixture()
+def client(env):
+    from quackaloger.web.app import create_app
+
+    with TestClient(create_app()) as c:
+        yield c
+
+
+def _wait_jobs():
+    import time
+
+    from quackaloger.models import Job
+
+    for _ in range(200):
+        with session_scope() as s:
+            if not s.exec(select(Job).where(Job.status.in_(["queued", "running"]))).first():
+                return
+        time.sleep(0.05)
+    raise AssertionError("jobs did not finish")
+
+
+def test_empty_dashboard_shows_onboarding(client):
+    r = client.get("/")
+    assert r.status_code == 200
+    assert "Create an Audiobookshelf library" in r.text
+
+
+def test_create_library_scan_review_and_fix(client, env, fake_audible):  # noqa: F811
+    build_downloads(env["downloads"])
+    r = client.post("/libraries", data={
+        "vertical": "audiobooks", "name": "Audiobookshelf", "new_source_path": str(env["downloads"]),
+        "preset": "audiobookshelf", "output_path": str(env["media"] / "audiobooks_abs"), "link_mode": "hardlink",
+        "approval_mode": "auto", "auto_threshold": "85", "pattern": "", "write_opf": "on", "link_cover": "on",
+        "on_source_removed": "keep",
+    }, follow_redirects=False)
+    assert r.status_code == 303, r.text
+    _wait_jobs()
+    with session_scope() as s:
+        lib = s.exec(select(Library)).one()
+        assert lib.preflight_ok is True
+    page = client.get(f"/libraries/{lib.id}")
+    assert page.status_code == 200
+    assert "To review" in page.text and "Leviathan Wakes" in page.text
+
+    for tab in ("review", "library", "problems", "downloading", "ignored"):
+        assert client.get(f"/libraries/{lib.id}?tab={tab}").status_code == 200
+    assert client.get(f"/libraries/{lib.id}?tab=review&q=caliban", headers={"HX-Request": "true",
+                                                                        "HX-Target": "item-list"}).status_code == 200
+
+    with session_scope() as s:
+        lev = s.exec(select(Item).where(Item.title == "Leviathan Wakes")).one()
+    item_page = client.get(f"/items/{lev.id}")
+    assert item_page.status_code == 200 and "Is this the right book?" in item_page.text
+    assert client.get(f"/items/{lev.id}/cover").status_code == 200
+
+    # Fix details and add.
+    r = client.post(f"/items/{lev.id}/metadata", data={
+        "title": "Leviathan Wakes", "authors": "James S. A. Corey", "narrators": "Jefferson Mays",
+        "series": "The Expanse", "sequence": "1", "approve": "1"}, follow_redirects=False)
+    assert r.status_code == 303
+    book = env["media"] / "audiobooks_abs" / "James S. A. Corey" / "The Expanse" / "Book 1 - Leviathan Wakes {Jefferson Mays}"
+    assert book.is_dir() and any(book.glob("*.mp3"))
+
+    # One-click row action via HTMX.
+    with session_scope() as s:
+        caliban = s.exec(select(Item).where(Item.title == "Caliban's War")).one()
+    r = client.post(f"/libraries/{lib.id}/items/{caliban.id}/ignore", headers={"HX-Request": "true"})
+    assert r.status_code == 200 and "toast" in r.headers.get("HX-Trigger", "")
+    with session_scope() as s:
+        e = s.exec(select(LibraryEntry).where(LibraryEntry.item_id == caliban.id)).one()
+        assert e.state == EntryState.IGNORED
+
+    # Bulk approve everything left in review.
+    r = client.post(f"/libraries/{lib.id}/bulk", data={"action": "approve", "all_in_tab": "1", "tab": "review"},
+                    follow_redirects=False)
+    assert r.status_code == 303
+
+    for url in ("/", "/sources", "/activity", "/settings", f"/libraries/{lib.id}/settings", "/libraries/new",
+                "/activity/live", "/healthz"):
+        assert client.get(url).status_code == 200, url
+
+
+def test_form_validation_and_ui_helpers(client, env):
+    r = client.post("/libraries", data={"vertical": "audiobooks", "name": "", "preset": "bookorbit",
+                                        "output_path": "relative/path", "pattern": "{author}/{nope}"})
+    assert r.status_code == 422
+    assert "Give the library a name" in r.text and "Unknown token" in r.text
+
+    r = client.get(f"/ui/browse?path={env['data']}&target=x")
+    assert r.status_code == 200 and "downloads" in r.text
+    r = client.get("/ui/browse?path=/etc&target=x")  # outside browse roots -> roots list
+    assert "passwd" not in r.text
+    r = client.post("/ui/preflight", data={"new_source_path": str(env["downloads"]),
+                                           "output_path": str(env["media"] / "x"), "link_mode": "hardlink"})
+    assert r.status_code == 200 and "Looks good" in r.text
+    r = client.post("/ui/pattern-preview", data={"preset": "bookorbit", "pattern": "{author}/[{series} {sequence:02} - ]{title}"})
+    assert "Brandon Sanderson/Mistborn 01 - The Final Empire" in r.text
