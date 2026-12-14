@@ -58,6 +58,7 @@ def test_create_library_scan_review_and_fix(client, env, fake_audible):  # noqa:
 
     for tab in ("review", "library", "problems", "downloading", "ignored"):
         assert client.get(f"/libraries/{lib.id}?tab={tab}").status_code == 200
+    assert "Book Orbit setup" not in page.text  # only for Book Orbit libraries
     assert client.get(f"/libraries/{lib.id}?tab=review&q=caliban", headers={"HX-Request": "true",
                                                                         "HX-Target": "item-list"}).status_code == 200
 
@@ -149,6 +150,7 @@ def test_review_shows_original_files_and_tag_modal(client, env, fake_audible):  
 
     page = client.get(f"/libraries/{lib.id}?tab=review")
     assert ">Original<" in page.text and "Goes to" not in page.text
+    assert "Book Orbit setup" in page.text and "Swap the order" in page.text
     assert item.source_rel in page.text
     assert f'hx-get="/items/{item.id}/original"' in page.text
 

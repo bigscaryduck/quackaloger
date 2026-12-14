@@ -34,6 +34,10 @@ your downloads and without using extra disk space:
    links live before you save.
 5. In Audiobookshelf or Book Orbit, add the library's output folder (for example
    `/data/media/audiobooks_abs`) as a library folder.
+6. **Book Orbit audiobooks:** in the Book Orbit library's settings, under "Book details
+   come from", press "Swap the order" so **metadata.opf file** is first. By default Book
+   Orbit reads the audio file's own tags and ignores metadata.opf, so any book whose files
+   have no series tags shows up without a series.
 
 ## Docker Compose
 

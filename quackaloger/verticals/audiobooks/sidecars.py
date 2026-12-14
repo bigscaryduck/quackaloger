@@ -25,11 +25,22 @@ def _file_as(name: str) -> str:
     return f"{parts[-1]}, {' '.join(parts[:-1])}"
 
 
-def build_opf(meta: dict[str, Any]) -> bytes:
+def _attr(value: Any) -> str:
+    return escape(str(value), {chr(34): "&quot;"})
+
+
+def build_opf(meta: dict[str, Any], cover: str = "") -> bytes:
+    """Calibre-style OPF 2.0.
+
+    ``cover`` is the cover file name next to the OPF, if one is linked. Book Orbit reads the
+    cover only from the OPF's manifest/guide when metadata.opf is its first metadata source.
+    """
     title = meta.get("title") or "Unknown title"
     parts = [_el("dc:title", title)]
     if meta.get("subtitle"):
-        parts.append(f'    <meta name="calibre:subtitle" content="{escape(meta["subtitle"], {chr(34): "&quot;"})}"/>\n')
+        # calibre:subtitle for Audiobookshelf and Calibre, bookorbit:subtitle for Book Orbit.
+        parts.append(f'    <meta name="calibre:subtitle" content="{_attr(meta["subtitle"])}"/>\n')
+        parts.append(f'    <meta name="bookorbit:subtitle" content="{_attr(meta["subtitle"])}"/>\n')
     for name in meta.get("authors") or []:
         parts.append(_el("dc:creator", name, **{"opf:role": "aut", "opf:file-as": _file_as(name)}))
     for name in meta.get("narrators") or []:
@@ -49,6 +60,12 @@ def build_opf(meta: dict[str, Any]) -> bytes:
         parts.append(f'    <meta name="calibre:series" content="{escape(meta["series"], {chr(34): "&quot;"})}"/>\n')
         if meta.get("sequence"):
             parts.append(f'    <meta name="calibre:series_index" content="{escape(str(meta["sequence"]))}"/>\n')
+    manifest = guide = ""
+    if cover:
+        media_type = "image/png" if cover.lower().endswith(".png") else "image/jpeg"
+        parts.append('    <meta name="cover" content="cover"/>\n')
+        manifest = f'  <manifest>\n    <item id="cover" href="{_attr(cover)}" media-type="{media_type}"/>\n  </manifest>\n'
+        guide = f'  <guide>\n    <reference type="cover" title="Cover" href="{_attr(cover)}"/>\n  </guide>\n'
     body = "".join(p for p in parts if p)
     xml = (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
@@ -56,6 +73,7 @@ def build_opf(meta: dict[str, Any]) -> bytes:
         '  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:opf="http://www.idpf.org/2007/opf">\n'
         f"{body}"
         "  </metadata>\n"
+        f"{manifest}{guide}"
         "</package>\n"
     )
     return xml.encode("utf-8")

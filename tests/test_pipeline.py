@@ -99,7 +99,13 @@ def test_full_flow_hardlinks_and_approval(env, fake_audible):
         pipeline.decide(s, fe, EntryState.APPROVED, [orbit_id])
     orbit_book = env["media"] / "audiobooks_orbit" / "Brandon Sanderson" / "Mistborn 01 - The Final Empire"
     assert (orbit_book / "03 - Chapter 3.mp3").exists()
-    assert (orbit_book / "metadata.opf").exists()
+    opf = (orbit_book / "metadata.opf").read_text()
+    # Book Orbit reads series from calibre:series and the cover only via the manifest/guide.
+    assert '<meta name="calibre:series" content="Mistborn"/>' in opf
+    assert '<meta name="calibre:series_index" content="1"/>' in opf
+    assert '<item id="cover" href="cover.jpg" media-type="image/jpeg"/>' in opf
+    assert '<reference type="cover" title="Cover" href="cover.jpg"/>' in opf
+    assert (orbit_book / "cover.jpg").exists()
 
 
 def test_fix_match_renames_and_ignore_removes(env, fake_audible):
