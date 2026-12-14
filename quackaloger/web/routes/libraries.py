@@ -240,6 +240,11 @@ async def bulk(request: Request, lib_id: int, session: Session = Depends(get_ses
         action = "approve" if form.get("series_approve") else "ignore"
         rows, _ = views.library_rows(session, lib, form.get("tab", "review"), "", limit=5000)
         ids = [r.item.id for r in rows if r.item.collection_id == int(series)]
+    if action == "reidentify" and ids:
+        # Books you confirmed by hand keep their match; everything else is looked up again.
+        jobs.submit_identify(ids, f"Look up {len(ids)} again in {lib.name}")
+        return redirect(f"/libraries/{lib.id}?tab={form.get('tab', '')}&q={form.get('q', '')}",
+                        f"Looking up {len(ids)} again. The list updates when it's done.")
     state = {"approve": EntryState.APPROVED, "ignore": EntryState.IGNORED, "pending": EntryState.PENDING}.get(action)
     if not state or not ids:
         return redirect(f"/libraries/{lib.id}", "Select at least one item first.", "warn")
@@ -260,6 +265,14 @@ def row_action(request: Request, lib_id: int, item_id: int, action: str, session
     """One-click approve / ignore from a list row (HTMX swaps the row out)."""
     lib = _lib(session, lib_id)
     item = session.get(Item, item_id)
+    if item and action == "reidentify":
+        jobs.submit_identify([item.id], f"Look up “{item.title}” again")
+        msg = f"Looking up “{item.title}” again"
+        if is_htmx(request):
+            from fastapi.responses import HTMLResponse
+
+            return toast(HTMLResponse(""), msg, jobs_started=True)
+        return redirect(f"/libraries/{lib.id}", msg)
     state = {"approve": EntryState.APPROVED, "ignore": EntryState.IGNORED, "pending": EntryState.PENDING}.get(action)
     if not item or not state:
         raise HTTPException(404)

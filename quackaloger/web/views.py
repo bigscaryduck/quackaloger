@@ -72,6 +72,11 @@ class Row:
     group: Collection | None = None
     #: How many rows of this group are in the current tab (set on the first row of a group).
     group_size: int = 0
+    media: list[ItemFile] = field(default_factory=list)
+
+
+#: Tabs that show where an item came from ("Original") rather than where it goes.
+ORIGINAL_TABS = ("review", "downloading", "ignored")
 
 
 def library_rows(session: Session, lib: Library, tab: str, q: str = "", limit: int = 60,
@@ -108,16 +113,24 @@ def library_rows(session: Session, lib: Library, tab: str, q: str = "", limit: i
                 .join(Item, Item.id == LibraryEntry.item_id)
                 .where(LibraryEntry.library_id == lib.id, Item.collection_id.in_(ids), *_tab_filter(tab))
                 .group_by(Item.collection_id)).all())
+    media: dict[int, list[ItemFile]] = {}
+    if tab in ORIGINAL_TABS and page:
+        for f in session.exec(select(ItemFile).where(ItemFile.item_id.in_([i.id for _, i in page]),
+                                                     ItemFile.role == "media").order_by(ItemFile.position)):
+            media.setdefault(f.item_id, []).append(f)
     last_group = object()
     for entry, item in page:
         meta = vertical.effective(item)
-        row = Row(item=item, entry=entry, display=vertical.display(meta), meta=meta)
+        row = Row(item=item, entry=entry, display=vertical.display(meta), meta=meta,
+                  media=media.get(item.id, []))
         if grouped:
             row.group = groups.get(item.collection_id)
             if item.collection_id != last_group:
                 row.group_size = group_counts.get(item.collection_id, 1) if item.collection_id else 1
                 last_group = item.collection_id
-        if grouped and item.status not in (ItemStatus.WAITING, ItemStatus.MISSING):
+        if tab in ORIGINAL_TABS:
+            pass  # the target folder isn't shown here; skip planning it
+        elif grouped and item.status not in (ItemStatus.WAITING, ItemStatus.MISSING):
             # Shared series folders: show the file the item becomes.
             try:
                 files = [f for f in projector.preview_placement(session, lib, item).files if f.src_rel]

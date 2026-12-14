@@ -4,7 +4,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, Response
-from sqlmodel import Session, select
+from sqlmodel import Session, func, select
 
 from quackaloger.config import get_settings
 from quackaloger.core import jobs, pipeline, projector
@@ -109,7 +109,26 @@ def _ctx(session: Session, item: Item, **extra) -> dict:
         "search_fields": _search_fields(vertical, meta),
         "comicvine_ready": _comicvine_ready(prefs_mod.get_all(session)),
         "siblings": _siblings(session, item),
+        "search_defaults": {"title": meta.get("title", ""), "author": ", ".join((meta.get("authors") or [])[:1])},
+        "layout": _layout_ctx(session, item, source, files),
         **extra,
+    }
+
+
+def _layout_ctx(session: Session, item: Item, source: Source | None, files: list[ItemFile]) -> dict:
+    """What the "Books in this folder" card can offer: split, merge, or undo a fix."""
+    if not getattr(get_vertical(item.vertical), "supports_layout", True):
+        return {"folder": "", "is_folder": False, "books": 1, "can_split": False, "can_merge": False, "manual": ""}
+    folder = item.source_rel
+    is_folder = bool(source and folder and (Path(source.path) / folder).is_dir())
+    siblings = session.exec(select(func.count()).select_from(Item).where(
+        Item.source_id == item.source_id, Item.source_rel == folder)).one() if is_folder else 1
+    media = sum(1 for f in files if f.role == "media")
+    return {
+        "folder": folder, "is_folder": is_folder, "books": siblings,
+        "can_split": is_folder and siblings == 1 and media >= 2,
+        "can_merge": is_folder and siblings > 1,
+        "manual": (source.layout or {}).get(folder, "") if is_folder and source else "",
     }
 
 
@@ -284,7 +303,7 @@ def reidentify(request: Request, item_id: int, session: Session = Depends(get_se
         session.add(item)
         session.commit()
     jobs.submit_identify([item.id], f"Re-identify: {item.title}")
-    return redirect(f"/items/{item.id}", "Looking it up again. Refresh in a few seconds.")
+    return redirect(f"/items/{item.id}", "Looking it up again. This page updates when it's done.")
 
 
 @router.get("/{item_id}/cover")
@@ -383,3 +402,67 @@ def _placeholder_svg(title: str) -> str:
             f'<rect width="100" height="100" fill="hsl({hue},35%,28%)"/>'
             f'<text x="50" y="58" font-family="system-ui,sans-serif" font-size="34" font-weight="600" '
             f'fill="hsl({hue},60%,85%)" text-anchor="middle">{initials}</text></svg>')
+
+
+MAX_ORIGINAL_FILES = 40
+
+
+@router.get("/{item_id}/original")
+def original(request: Request, item_id: int, session: Session = Depends(get_session)):
+    """Modal: the item's source files with their raw tags, and what was parsed from them."""
+    item = _item(session, item_id)
+    source = session.get(Source, item.source_id)
+    vertical = get_vertical(item.vertical)
+    root = Path(source.path) if source else Path("/")
+    det = item.detected or {}
+
+    detected: list[tuple[str, str]] = []
+    for f in vertical.fields():
+        value = vertical.format_field(f.name, det.get(f.name))
+        if value and f.kind != "textarea":
+            detected.append((f.label, value))
+    hints = det.get("source_hints") or {}
+    hint_text = ", ".join(f"{k}: {vertical.format_field(k, v)}" for k, v in hints.items()
+                          if v and k != "raw")
+    if hint_text:
+        detected.append(("From folder and file names", hint_text))
+    if det.get("discs"):
+        detected.append(("Disc folders", str(det["discs"])))
+    if det.get("incomplete"):
+        detected.append(("Download", "Still has partial files"))
+    if not detected:
+        detected.append(("Nothing", "No tags or useful names were found."))
+
+    all_files = views.item_files(session, item)
+    shown = all_files[:MAX_ORIGINAL_FILES]
+    files = []
+    for f in shown:
+        path = root / f.rel_path
+        details = None
+        if f.role == "media":
+            details = vertical.file_details(str(path)) if path.is_file() else {
+                "info": {}, "tags": [], "error": "File is no longer there."}
+        files.append({"rel": f.rel_path, "role": f.role, "size": f.size, "duration": f.duration_s,
+                      "details": details})
+    return render(request, "partials/original.html", {
+        "item": item, "root": str(root), "detected": detected, "files": files,
+        "more": len(all_files) - len(shown),
+    })
+
+
+@router.post("/{item_id}/layout")
+async def change_layout(request: Request, item_id: int, session: Session = Depends(get_session)):
+    """Split a folder into one book per file, merge it into one book, or undo that."""
+    item = _item(session, item_id)
+    form = await request.form()
+    mode = str(form.get("mode", ""))
+    if mode not in ("split", "merge", "auto"):
+        raise HTTPException(400, "Unknown layout")
+    source = session.get(Source, item.source_id)
+    folder = pipeline.set_layout(session, item, "" if mode == "auto" else mode)
+    jobs.submit_source_scan(source.id, f"Rescan after {'splitting' if mode == 'split' else 'merging' if mode == 'merge' else 'resetting'} {folder}")
+    back = str(form.get("back") or "/")
+    msg = {"split": "Splitting into one book per file. The new books show up in To review in a moment.",
+           "merge": "Merging into one book. It shows up in To review in a moment.",
+           "auto": "Back to automatic detection. The folder is being rescanned."}[mode]
+    return redirect(back, msg)

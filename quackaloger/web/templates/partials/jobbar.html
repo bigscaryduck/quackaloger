@@ -1,7 +1,11 @@
-<div class="jobbar-state" hidden data-last-job-done="{{ last_job_done }}"></div>
-{% if jobs %}
+{# Polls fast while work is running, slowly when idle, and not at all in a hidden tab.
+   The whole element is replaced on each poll so the interval can change. #}
+<div id="jobbar" data-last-job-done="{{ last_job_done | default(0) }}" hx-get="/activity/live"
+     hx-trigger="{{ 'every 2s' if active_jobs else 'every 20s' }}[!document.hidden], visibilitychange[!document.hidden] from:document, jobs-started from:body"
+     hx-swap="outerHTML">
+{% if active_jobs %}
 <div class="jobbar">
-  {% for job in jobs %}
+  {% for job in active_jobs %}
   <div class="job-pill">
     <span class="spinner"></span>
     <span class="title">{{ job.title }}</span>
@@ -14,3 +18,4 @@
   {% endfor %}
 </div>
 {% endif %}
+</div>

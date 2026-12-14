@@ -10,11 +10,12 @@ import logging
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import asdict
+from pathlib import Path
 from typing import Any
 
 from sqlmodel import Session, select
 
-from quackaloger.core import events, projector
+from quackaloger.core import events, linker, projector
 from quackaloger.core import prefs as prefs_mod
 from quackaloger.core.verticals import MatchCandidate, RetryLater, ScannedItem, get_vertical
 from quackaloger.models import (
@@ -27,6 +28,7 @@ from quackaloger.models import (
     ItemStatus,
     Library,
     LibraryEntry,
+    LinkRecord,
     Source,
     utcnow,
 )
@@ -115,7 +117,7 @@ def scan_source(session: Session, source: Source, progress: Progress | None = No
     settle = float(prefs.get("settle_seconds", 120))
 
     say(f"Scanning {source.path}")
-    scanned = vertical.scan(source.path, progress)
+    scanned = vertical.scan(source.path, progress, dict(source.layout or {}))
     say(f"Found {len(scanned)} {vertical.item_noun_plural}")
 
     existing = {i.key: i for i in session.exec(select(Item).where(Item.source_id == source.id)).all()}
@@ -363,3 +365,52 @@ def process_source(session: Session, source: Source, progress: Progress | None =
         if r.created or r.removed or r.errors:
             say(f"{lib.name}: {r.created} files linked, {r.removed} removed, {len(r.errors)} problems")
     return result
+
+
+# ---------------------------------------------------------------------------
+# Manual layout fixes
+# ---------------------------------------------------------------------------
+
+def forget_item(session: Session, item: Item) -> None:
+    """Remove an item, its library files and everything recorded about it.
+
+    Used before a split or merge: the rescan creates the new items from scratch.
+    Only files Quackaloger created are removed; the source is untouched.
+    """
+    for entry in session.exec(select(LibraryEntry).where(LibraryEntry.item_id == item.id)).all():
+        library = session.get(Library, entry.library_id)
+        if library:
+            out_root = Path(library.output_path)
+            for rec in session.exec(select(LinkRecord).where(LinkRecord.library_id == library.id,
+                                                             LinkRecord.item_id == item.id)).all():
+                linker.remove_ours(out_root / rec.dest_rel, out_root)
+                session.delete(rec)
+        session.delete(entry)
+    for model in (Candidate, ItemFile):
+        for row in session.exec(select(model).where(model.item_id == item.id)).all():
+            session.delete(row)
+    session.flush()  # children first: the tables have foreign keys but no ORM relationships
+    session.delete(item)
+    session.flush()
+
+
+def set_layout(session: Session, item: Item, mode: str) -> str:
+    """Split the item's folder into one item per file, merge it into one, or go back
+    to automatic detection (``mode=""``). Returns the folder that was changed."""
+    source = session.get(Source, item.source_id)
+    folder = item.source_rel
+    siblings = session.exec(select(Item).where(Item.source_id == source.id, Item.source_rel == folder)).all()
+    layout = dict(source.layout or {})
+    if mode:
+        layout[folder] = mode
+    else:
+        layout.pop(folder, None)
+    source.layout = layout
+    session.add(source)
+    for sib in siblings:
+        forget_item(session, sib)
+    events.record(session, {"split": f"Split “{folder}” into one book per file",
+                            "merge": f"Merged “{folder}” into one book",
+                            "": f"Back to automatic detection for “{folder}”"}[mode], source_id=source.id)
+    session.commit()
+    return folder

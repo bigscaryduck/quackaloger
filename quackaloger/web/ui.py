@@ -101,6 +101,8 @@ def nav_context(session: Session) -> dict[str, Any]:
                            "preset_label": get_vertical(lib.vertical).preset(lib.preset).label} for lib in libs],
         "nav_sources": session.exec(select(Source).order_by(Source.name)).all(),
         "verticals": all_verticals(),
+        "active_jobs": list(session.exec(select(Job).where(Job.status.in_(["queued", "running"]))
+                                         .order_by(Job.id)).all()),
         "last_job_done": session.exec(select(func.max(Job.id)).where(Job.status.in_(["done", "failed"]))).one() or 0,
     }
 
@@ -129,9 +131,12 @@ def redirect(url: str, message: str | None = None, kind: str = "ok") -> Redirect
     return resp
 
 
-def toast(resp: Response, message: str, kind: str = "ok") -> Response:
-    """Attach a toast to an HTMX response."""
-    resp.headers["HX-Trigger"] = json.dumps({"toast": {"message": message, "kind": kind}})
+def toast(resp: Response, message: str, kind: str = "ok", jobs_started: bool = False) -> Response:
+    """Attach a toast to an HTMX response. ``jobs_started`` makes the job bar poll now."""
+    events: dict[str, Any] = {"toast": {"message": message, "kind": kind}}
+    if jobs_started:
+        events["jobs-started"] = True
+    resp.headers["HX-Trigger"] = json.dumps(events)
     return resp
 
 

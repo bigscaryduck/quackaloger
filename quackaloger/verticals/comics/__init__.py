@@ -67,6 +67,7 @@ class ComicsVertical:
     item_noun_plural = "comics"
     icon = "book"
     groups_items = True
+    supports_layout = False  # one file is one item; no manual split / merge
     options_template = "partials/options_comics.html"
     ui = {
         "match_heading": "Is this the right issue?",
@@ -172,7 +173,9 @@ class ComicsVertical:
 
     # -- scanning ------------------------------------------------------------
 
-    def scan(self, source_root: str, progress: ProgressFn | None = None) -> list[ScannedItem]:
+    def scan(self, source_root: str, progress: ProgressFn | None = None,
+             layout: dict[str, str] | None = None) -> list[ScannedItem]:
+        # Every comic file is its own item, so manual split / merge fixes don't apply.
         return scanner.scan(source_root, progress)
 
     def extract_cover(self, source_root: str, item: Any, files: Iterable[Any]) -> bytes | None:
@@ -180,6 +183,28 @@ class ComicsVertical:
         return archive.first_page(Path(source_root) / first.rel_path) if first else None
 
     # -- metadata ------------------------------------------------------------
+
+    def file_details(self, path: str) -> dict[str, Any]:
+        """What's inside one comic file, for the "Tags" view."""
+        p = Path(path)
+        try:
+            info = archive.inspect(p)
+        except archive.ArchiveError as exc:
+            return {"info": {}, "tags": [], "error": str(exc)}
+        out: dict[str, Any] = {"info": {"Format": info.kind.upper(), "Pages": str(info.page_count)}, "tags": []}
+        if info.nested_archives:
+            out["info"]["Archives inside"] = str(len(info.nested_archives))
+        if info.comicinfo:
+            import xml.etree.ElementTree as ET
+
+            try:
+                root = ET.fromstring(info.comicinfo)
+                out["tags"] = [(c.tag, (c.text or "").strip()) for c in root if (c.text or "").strip()]
+            except ET.ParseError:
+                out["error"] = "ComicInfo.xml is there but can't be read."
+        else:
+            out["info"]["ComicInfo.xml"] = "none"
+        return out
 
     def effective(self, item: Any) -> dict[str, Any]:
         detected = dict(item.detected or {})

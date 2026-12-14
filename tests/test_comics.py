@@ -356,6 +356,9 @@ def test_web_comics_library_and_review(env, fake_cv, client):
         item = s.exec(select(Item)).first()
     r = client.get(f"/items/{item.id}")
     assert r.status_code == 200 and "Batman" in r.text
+    assert "Split into separate books" not in r.text
+    r = client.get(f"/items/{item.id}/original")
+    assert r.status_code == 200 and "Pages" in r.text
 
     r = client.post(f"/libraries/{lib_id}/bulk", data={"series_approve": str(col.id)},
                     follow_redirects=False)

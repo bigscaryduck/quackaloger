@@ -93,6 +93,9 @@ class Source(SQLModel, table=True):
     scan_interval_minutes: int = 60
     last_scan_at: datetime | None = None
     created_at: datetime = Field(default_factory=utcnow)
+    #: Manual layout fixes, by folder relative to the source:
+    #: ``"split"`` (every file is its own item) or ``"merge"`` (the folder is one item).
+    layout: dict[str, str] = Field(default_factory=dict, sa_column=Column(JSON, nullable=False, server_default="{}"))
 
 
 class Library(SQLModel, table=True):

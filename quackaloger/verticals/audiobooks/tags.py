@@ -112,3 +112,75 @@ def _read_uncached(path: str) -> dict[str, Any]:
     except Exception:
         pass
     return {k: v for k, v in out.items() if v not in ("", None)}
+
+
+_BINARY_KEYS = {"covr", "APIC", "PIC", "metadata_block_picture", "COVERART", "GEOB", "PRIV", "MCDI"}
+
+
+def raw(path: str) -> dict[str, Any]:
+    """Every tag in the file as readable strings, plus stream info. For display only."""
+    if mutagen is None:
+        return {"info": {}, "tags": []}
+    try:
+        f = mutagen.File(path)
+    except Exception as exc:
+        return {"info": {}, "tags": [], "error": f"Couldn't read tags: {exc}"}
+    if f is None:
+        return {"info": {}, "tags": [], "error": "Not a recognised audio file."}
+    info: dict[str, str] = {"Format": type(f).__name__}
+    i = getattr(f, "info", None)
+    if i is not None:
+        if getattr(i, "length", None):
+            info["Length"] = f"{int(i.length // 3600)}h {int(i.length % 3600 // 60):02d}m {int(i.length % 60):02d}s"
+        if getattr(i, "bitrate", None):
+            info["Bitrate"] = f"{int(i.bitrate / 1000)} kbps"
+        if getattr(i, "sample_rate", None):
+            info["Sample rate"] = f"{i.sample_rate} Hz"
+        if getattr(i, "channels", None):
+            info["Channels"] = str(i.channels)
+        if getattr(i, "codec", None):
+            info["Codec"] = str(i.codec)
+    rows: list[tuple[str, str]] = []
+    chapters = 0
+    for key, value in (f.tags.items() if f.tags else []):
+        k = str(key)
+        base = k.split(":")[0]
+        if base == "CHAP":
+            chapters += 1
+            continue
+        if base in _BINARY_KEYS or k in _BINARY_KEYS:
+            rows.append((k, "(embedded image)" if base in {"covr", "APIC", "PIC", "COVERART",
+                                                           "metadata_block_picture"} else "(binary data)"))
+            continue
+        rows.append((_nice_key(k), _nice_value(value)))
+    if chapters:
+        info["Chapters"] = str(chapters)
+    rows.sort(key=lambda r: r[0].lower())
+    return {"info": info, "tags": rows}
+
+
+def _nice_key(key: str) -> str:
+    if key.startswith("----:com.apple.iTunes:"):
+        return key.split(":", 2)[2]
+    if key.startswith("TXXX:"):
+        return key[5:]
+    return key
+
+
+def _nice_value(value: Any) -> str:
+    text_attr = getattr(value, "text", None)
+    if text_attr is not None:
+        value = text_attr
+    if isinstance(value, list | tuple):
+        parts = []
+        for v in value:
+            if isinstance(v, bytes | bytearray):
+                v = bytes(v).decode("utf-8", "replace")
+            elif isinstance(v, tuple):
+                v = "/".join(str(x) for x in v)
+            parts.append(str(v))
+        value = "; ".join(parts)
+    elif isinstance(value, bytes | bytearray):
+        value = bytes(value).decode("utf-8", "replace")
+    text = str(value).strip()
+    return text if len(text) <= 2000 else text[:2000] + "…"

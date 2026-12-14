@@ -109,14 +109,31 @@
   }
   window.quackRefreshLive = refreshLive;
 
-  document.addEventListener("htmx:afterSwap", function (e) {
-    if (!e.target || e.target.id !== "jobbar") return;
-    var state = e.target.querySelector("[data-last-job-done]");
-    if (!state) return;
-    var done = parseInt(state.dataset.lastJobDone || "0", 10);
-    if (lastDone === null) lastDone = parseInt(e.target.dataset.lastJobDone || "0", 10);
-    if (done > lastDone) refreshLive();
+  function jobState() {
+    var bar = document.getElementById("jobbar");
+    return bar ? parseInt(bar.dataset.lastJobDone || "0", 10) : null;
+  }
+  document.addEventListener("DOMContentLoaded", function () { lastDone = jobState(); });
+  // The job bar replaces itself on every poll (outerHTML), so check after settle.
+  document.addEventListener("htmx:afterSettle", function () {
+    var done = jobState();
+    if (done === null) return;
+    if (lastDone !== null && done > lastDone) refreshLive();
     lastDone = done;
+  });
+
+  // ---- Modal ---------------------------------------------------------------
+  // Anything loaded into #modal-body (hx-target="#modal-body") opens the dialog.
+  document.addEventListener("htmx:afterSwap", function (e) {
+    if (e.target && e.target.id === "modal-body") {
+      var m = document.getElementById("modal");
+      if (m && !m.open) m.showModal();
+    }
+  });
+  document.addEventListener("click", function (e) {
+    var m = document.getElementById("modal");
+    if (!m || !m.open) return;
+    if (e.target.closest("[data-close-modal]") || e.target === m) m.close();
   });
 
   // Keyboard: "/" focuses search.

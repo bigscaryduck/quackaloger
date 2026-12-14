@@ -44,10 +44,11 @@
 
   <main class="main">
     <button class="menu-toggle" onclick="document.body.classList.toggle('nav-open')" aria-label="Menu">{% include "icons/menu.svg" %}</button>
-    <div id="jobbar" data-last-job-done="{{ last_job_done | default(0) }}" hx-get="/activity/live" hx-trigger="load, every 3s" hx-swap="innerHTML"></div>
+    {% include "partials/jobbar.html" %}
     {% block content %}{% endblock %}
   </main>
 </div>
+<dialog id="modal" aria-labelledby="modal-title"><div id="modal-body"></div></dialog>
 <div id="toasts" aria-live="polite">
   {% if flash %}<div class="toast toast-{{ flash.kind }}">{{ flash.message }}</div>{% endif %}
 </div>

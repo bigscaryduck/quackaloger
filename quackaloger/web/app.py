@@ -16,6 +16,28 @@ from quackaloger.config import get_settings
 STATIC_DIR = Path(__file__).parent / "static"
 
 
+#: Requests the UI or Docker make on a timer. Logging them buries real activity.
+QUIET_PATHS = ("/healthz", "/activity/live")
+
+
+class _QuietAccessFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        path = args[2] if isinstance(args, tuple) and len(args) >= 3 else ""
+        return not (isinstance(path, str) and path.split("?")[0] in QUIET_PATHS)
+
+
+def _quiet_logs(level: str) -> None:
+    """Keep INFO logs about Quackaloger's own work, not its plumbing."""
+    if level == "DEBUG":
+        return
+    for name in ("apscheduler", "alembic", "watchfiles", "httpx"):
+        logging.getLogger(name).setLevel(logging.WARNING)
+    access = logging.getLogger("uvicorn.access")
+    if not any(isinstance(f, _QuietAccessFilter) for f in access.filters):
+        access.addFilter(_QuietAccessFilter())
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     from quackaloger import db
@@ -24,6 +46,7 @@ async def lifespan(app: FastAPI):
 
     settings = get_settings()
     logging.basicConfig(level=settings.log_level.upper(), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    _quiet_logs(settings.log_level.upper())
     db.migrate()
     runner.start()
     if settings.background:

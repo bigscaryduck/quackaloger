@@ -89,25 +89,57 @@ def _book_key(meta_by_file: dict[str, dict], rel: str) -> str:
     return f"album:{album}" if album else ""
 
 
-def _split_groups(files: list[str], meta: dict[str, dict]) -> list[list[str]]:
-    """Split one folder's audio files into books, conservatively."""
+#: A single file at least this long is a whole book, not a chapter or part.
+WHOLE_BOOK_SECONDS = 3 * 3600
+#: File names that say "I'm one piece of a bigger book".
+PART_OF_BOOK = re.compile(r"\b(?:part|pt|disc|disk|cd|chapter|chap|ch|track|trk|section)\b\.?\s*\d", re.IGNORECASE)
+
+
+def _looks_whole(meta: dict[str, dict], rel: str) -> bool:
+    if PART_OF_BOOK.search(PurePosixPath(rel).stem):
+        return False
+    return float(meta.get(rel, {}).get("duration_s") or 0) >= WHOLE_BOOK_SECONDS
+
+
+def _split_groups(files: list[str], meta: dict[str, dict]) -> list[tuple[str, list[str]]]:
+    """Split one folder's audio files into books, conservatively. Returns ``(group key, files)``."""
     if len(files) < 2:
-        return [files]
+        return [("", files)]
     keys = {f: _book_key(meta, f) for f in files}
     nums = {k for k in keys.values() if k.startswith("num:")}
-    if len(nums) >= 2 and all(k.startswith("num:") for k in keys.values()):
-        groups: dict[str, list[str]] = defaultdict(list)
-        for f in files:
-            groups[keys[f]].append(f)
-        return list(groups.values())
+    if len(nums) >= 2:
+        # "Series - Book 001 - X", "Series - Book 002 - Y", ... Files without a number
+        # ("Side story 001 - Corpies") join only if each is a whole book by itself.
+        others = [f for f in files if not keys[f].startswith("num:")]
+        if all(_looks_whole(meta, f) for f in others):
+            groups: dict[str, list[str]] = defaultdict(list)
+            for f in files:
+                groups[keys[f] if keys[f].startswith("num:") else f"file:{f}"].append(f)
+            return list(groups.items())
     albums = {k for k in keys.values() if k.startswith("album:")}
     if len(albums) >= 2 and all(k.startswith("album:") for k in keys.values()):
         groups = defaultdict(list)
         for f in files:
             groups[keys[f]].append(f)
-        # Only split when each album looks like a whole book (one big file or several tracks).
-        return list(groups.values())
-    return [files]
+        return list(groups.items())
+    if all(_looks_whole(meta, f) for f in files):
+        # Several long files, none named like a part: one book each.
+        return [(f"file:{f}", [f]) for f in files]
+    return [("", files)]
+
+
+def _album_of(meta: dict[str, dict], group: list[str]) -> str:
+    return (meta.get(group[0], {}).get("album") or "").strip().lower() if group else ""
+
+
+def _layout_groups(mode: str, by_disc: dict[str, list[str]]) -> list[tuple[str, list[str]]] | None:
+    """Apply a manual "split" / "merge" fix for a folder, if any."""
+    all_audio = [a for files in by_disc.values() for a in files]
+    if mode == "merge":
+        return [("", all_audio)]
+    if mode == "split":
+        return [(f"file:{f}", [f]) for f in all_audio]
+    return None
 
 
 def _pick_cover(images: list[str], root: Path) -> str | None:
@@ -126,7 +158,10 @@ def _stable_key(book_rel: str, group_key: str) -> str:
     return hashlib.sha1(f"{book_rel}|{group_key}".encode()).hexdigest()[:20]
 
 
-def scan(source_root: str, progress: ProgressFn | None = None) -> list[ScannedItem]:
+def scan(source_root: str, progress: ProgressFn | None = None,
+         layout: dict[str, str] | None = None) -> list[ScannedItem]:
+    """Find books under *source_root*. *layout* holds manual split/merge fixes by folder."""
+    layout = layout or {}
     root = Path(source_root)
     folders = _walk(root)
 
@@ -157,13 +192,17 @@ def scan(source_root: str, progress: ProgressFn | None = None) -> list[ScannedIt
         all_audio = [a for files in by_disc.values() for a in files]
         meta = {a: tags.read(str(root / a)) for a in all_audio}
 
-        # 2) Split multi-book folders (never when disc folders are involved).
-        if book_rel == "" and len(by_disc) == 1:
+        # 2) Split multi-book folders (never when disc folders are involved),
+        #    unless the user fixed this folder by hand.
+        manual = _layout_groups(layout.get(book_rel, ""), by_disc) if book_rel else None
+        if manual is not None:
+            groups = manual
+        elif book_rel == "" and len(by_disc) == 1:
             groups = _split_root_files(by_disc[""], meta)
         elif len(by_disc) == 1 and "" in by_disc:
             groups = _split_groups(by_disc[""], meta)
         else:
-            groups = [all_audio]
+            groups = [("", all_audio)]
 
         folder = folders.get(book_rel, _Folder(book_rel))
         disc_folders = [f"{book_rel}/{d}" if book_rel else d for d in by_disc if d]
@@ -179,9 +218,16 @@ def scan(source_root: str, progress: ProgressFn | None = None) -> list[ScannedIt
             for fpath in files:
                 disc_of[fpath] = disc
 
-        for group in groups:
+        group_albums = [_album_of(meta, g) for _, g in groups]
+        shared_albums = {a for a in group_albums if a and group_albums.count(a) > 1}
+        for group_key, group in groups:
             group = sorted(group, key=_natural_key)
-            gkey = "" if len(groups) == 1 else _book_key(meta, group[0]) or group[0]
+            if len(groups) == 1:
+                gkey = ""
+            elif book_rel == "":
+                gkey = _book_key(meta, group[0]) or group[0]  # loose files: keep v2.0 item keys
+            else:
+                gkey = group_key or group[0]
             files: list[ScannedFile] = []
             for pos, a in enumerate(sorted(group, key=lambda p: (_natural_key(disc_of.get(p, "")), _natural_key(p)))):
                 st = _stat(root / a)
@@ -198,7 +244,8 @@ def scan(source_root: str, progress: ProgressFn | None = None) -> list[ScannedIt
                     files.append(ScannedFile(rel_path=x, role="extra", size=st[0], mtime=st[1]))
 
             item_rel = book_rel if single and book_rel else group[0] if not book_rel else book_rel
-            detected = _detect(book_rel, group, meta, root, single=single)
+            detected = _detect(book_rel, group, meta, root, single=single,
+                               album_shared=not single and _album_of(meta, group) in shared_albums)
             if book_rel in partial_books:
                 detected["incomplete"] = True
             if disc_folders:
@@ -224,7 +271,7 @@ def _split_root_files(files: list[str], meta: dict[str, dict]) -> list[list[str]
     for f in files:
         album = (meta.get(f, {}).get("album") or "").strip().lower()
         groups[f"album:{album}" if album else f"file:{f}"].append(f)
-    return list(groups.values())
+    return list(groups.items())
 
 
 def _stat(p: Path) -> tuple[int, float]:
@@ -235,7 +282,8 @@ def _stat(p: Path) -> tuple[int, float]:
         return 0, 0.0
 
 
-def _detect(book_rel: str, group: list[str], meta: dict[str, dict], root: Path, single: bool) -> dict:
+def _detect(book_rel: str, group: list[str], meta: dict[str, dict], root: Path, single: bool,
+            album_shared: bool = False) -> dict:
     """Combine folder-name hints and tags into the item's ``detected`` metadata."""
     first = meta.get(group[0], {})
     parts = [p for p in book_rel.split("/") if p] if book_rel else []
@@ -252,7 +300,12 @@ def _detect(book_rel: str, group: list[str], meta: dict[str, dict], root: Path, 
     album = parsing.clean_text(first.get("album"))
     tag_title = parsing.clean_text(first.get("title"))
     # Album is the book title for multi-track rips; title tag is often "Chapter 1".
-    title = album or (tag_title if len(group) == 1 else "") or hints.get("title", "")
+    # When several books in one folder share an album tag, it names the series instead.
+    if album_shared:
+        title = (tag_title if len(group) == 1 and not re.fullmatch(r"(?:track|chapter|part)?\s*\d+", tag_title, re.I) else "") \
+            or hints.get("title", "") or tag_title
+    else:
+        title = album or (tag_title if len(group) == 1 else "") or hints.get("title", "")
     seq, title_wo_seq = parsing.split_sequence(title)
     det["title"] = title_wo_seq or hints.get("title", "")
     det["subtitle"] = first.get("subtitle", "")
@@ -260,7 +313,7 @@ def _detect(book_rel: str, group: list[str], meta: dict[str, dict], root: Path, 
     det["authors"] = authors or hints.get("authors", [])
     narrators = parsing.split_people(first.get("narrator") or first.get("composer") or "")
     det["narrators"] = narrators or hints.get("narrators", [])
-    det["series"] = parsing.clean_text(first.get("series")) or hints.get("series", "")
+    det["series"] = parsing.clean_text(first.get("series")) or hints.get("series", "") or (album if album_shared else "")
     det["sequence"] = (parsing.normalize_sequence(first.get("series-part")) or seq or hints.get("sequence")
                        or ("" if single else parsing.book_number_from_filename(PurePosixPath(group[0]).name)) or "")
     year = re.search(r"(19|20)\d{2}", first.get("date", "") or "")
