@@ -60,6 +60,11 @@ def people_similarity(local: list[str], remote: list[str]) -> float:
     return best
 
 
+#: Highest score a candidate with the wrong book number can get. Below the
+#: default ``min_match_score`` (0.5), so it never becomes the match on its own.
+SEQUENCE_MISMATCH_CAP = 0.45
+
+
 def score(local: dict[str, Any], cand: MatchCandidate) -> tuple[float, list[str]]:
     d = cand.data
     why: list[str] = []
@@ -91,12 +96,13 @@ def score(local: dict[str, Any], cand: MatchCandidate) -> tuple[float, list[str]
         bonus += 0.05
         why.append("series matches")
     ls, rs = local.get("sequence"), d.get("sequence")
+    seq_mismatch = False
     if ls and rs:
-        if str(ls) == str(rs):
-            bonus += 0.08
+        if same_sequence(ls, rs):
+            bonus += 0.1
             why.append(f"book #{rs} matches")
         else:
-            bonus -= 0.15
+            seq_mismatch = True
             why.append(f"book number differs (#{ls} vs #{rs})")
 
     dur = float(local.get("duration_s") or 0) / 60.0
@@ -113,7 +119,19 @@ def score(local: dict[str, Any], cand: MatchCandidate) -> tuple[float, list[str]
             bonus -= 0.2
             why.append(f"length differs ({int(dur)} vs {int(runtime)} min)")
 
-    return max(0.0, min(1.0, base + bonus)), why
+    total = max(0.0, min(1.0, base + bonus))
+    if seq_mismatch:
+        # The wrong volume of the right series is still the wrong book. Keep it
+        # visible as a candidate but never let it be picked automatically.
+        total = min(total, SEQUENCE_MISMATCH_CAP)
+    return total, why
+
+
+def same_sequence(a: Any, b: Any) -> bool:
+    try:
+        return float(str(a).strip()) == float(str(b).strip())
+    except ValueError:
+        return norm(str(a)) == norm(str(b))
 
 
 def _author_in_raw(local: dict[str, Any], authors: list[str]) -> bool:
@@ -140,14 +158,20 @@ def queries(local: dict[str, Any]) -> list[dict[str, str]]:
         if q and q not in out:
             out.append(q)
 
+    seq = str(local.get("sequence") or "").strip()
+    if seq:
+        # Numbered volumes: a plain title search returns the series' best sellers,
+        # which may not include this volume, so ask for the number directly.
+        name = clean_text(local.get("series") or "") or title or folder_title
+        if name:
+            add(keywords=f"{name} {seq}", author=author or folder_author)
+            add(keywords=f"{name} Book {seq}", author=author or folder_author)
     if title:
         add(title=title, author=author)
     if folder_title and norm(folder_title) != norm(title):
         add(title=folder_title, author=folder_author or author)
     if title and author:
         add(title=title)
-    if local.get("series") and local.get("sequence"):
-        add(keywords=f"{local['series']} {local['sequence']}", author=author)
     if not out and (title or folder_title):
         add(keywords=title or folder_title)
-    return out[:4]
+    return out[:5]

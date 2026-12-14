@@ -8,6 +8,7 @@
     <b><span data-count>0</span> selected</b>
     {% if tab != 'library' %}<button class="btn btn-ok btn-sm" name="action" value="approve">{% include "icons/check.svg" %}Add to {{ lib.name }}</button>{% endif %}
     {% if tab != 'ignored' %}<button class="btn btn-sm" name="action" value="ignore">{% include "icons/eye-off.svg" %}Ignore</button>{% endif %}
+    <button class="btn btn-sm" name="action" value="reidentify" title="Search the catalog again. Matches you picked by hand are kept.">{% include "icons/refresh.svg" %}Look up again</button>
     {% if tab in ('library', 'ignored') %}<button class="btn btn-sm" name="action" value="pending">{% include "icons/undo.svg" %}Back to review</button>{% endif %}
   </div>
   {% endif %}

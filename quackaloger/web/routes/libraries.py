@@ -222,6 +222,11 @@ async def bulk(request: Request, lib_id: int, session: Session = Depends(get_ses
     if form.get("all_in_tab") == "1":
         rows, _ = views.library_rows(session, lib, form.get("tab", "review"), form.get("q", ""), limit=5000)
         ids = [r.item.id for r in rows]
+    if action == "reidentify" and ids:
+        # Books you confirmed by hand keep their match; everything else is looked up again.
+        jobs.submit_identify(ids, f"Look up {len(ids)} again in {lib.name}")
+        return redirect(f"/libraries/{lib.id}?tab={form.get('tab', '')}&q={form.get('q', '')}",
+                        f"Looking up {len(ids)} again. The list updates when it's done.")
     state = {"approve": EntryState.APPROVED, "ignore": EntryState.IGNORED, "pending": EntryState.PENDING}.get(action)
     if not state or not ids:
         return redirect(f"/libraries/{lib.id}", "Select at least one item first.", "warn")
