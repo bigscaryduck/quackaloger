@@ -65,12 +65,24 @@ class JobRunner:
                 job.finished_at = utcnow()
                 s.add(job)
             s.commit()
+        # Anything still queued in memory belongs to a previous app instance and was
+        # just marked failed above, so drop it rather than run it against a new database.
+        self._drain()
         if self._thread is None or not self._thread.is_alive():
             self._thread = threading.Thread(target=self._loop, name="quack-jobs", daemon=True)
             self._thread.start()
 
     def stop(self) -> None:
         self._q.put(None)
+
+    def _drain(self) -> None:
+        with self._lock:
+            self._pending_keys.clear()
+            while True:
+                try:
+                    self._q.get_nowait()
+                except queue.Empty:
+                    return
 
     def submit(self, kind: str, title: str, fn: JobFn, *, dedupe_key: str | None = None,
                source_id: int | None = None, library_id: int | None = None) -> int:
@@ -106,11 +118,17 @@ class JobRunner:
             with self._lock:
                 if key:
                     self._pending_keys.pop(key, None)
-            self._execute(job_id, fn)
+            try:
+                self._execute(job_id, fn)
+            except Exception:  # noqa: BLE001
+                # Never let one bad job (or a database that went away) kill the worker.
+                log.error("Job %s could not run: %s", job_id, traceback.format_exc())
 
     def _execute(self, job_id: int, fn: JobFn) -> None:
         with session_scope() as s:
             job = s.get(Job, job_id)
+            if job is None:
+                return
             job.status = JobStatus.RUNNING
             job.started_at = utcnow()
             s.add(job)
