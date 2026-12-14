@@ -1,5 +1,5 @@
 {% from "_macros.html" import conf %}
-<div id="item-list">
+<div id="item-list" data-live>
 <form method="post" action="/libraries/{{ lib.id }}/bulk" id="bulk-form">
   <input type="hidden" name="tab" value="{{ tab }}">
   <input type="hidden" name="q" value="{{ q }}">

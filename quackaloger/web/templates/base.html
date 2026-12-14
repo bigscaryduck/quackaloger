@@ -16,7 +16,7 @@
       <img src="/static/duck.svg" alt="" width="28" height="28">
       <span>Quackaloger</span>
     </a>
-    <nav>
+    <nav id="nav-live" data-live>
       <a href="/" class="nav-link {% if page == 'dashboard' %}active{% endif %}">
         {% include "icons/home.svg" %}<span>Overview</span>
       </a>
@@ -44,7 +44,7 @@
 
   <main class="main">
     <button class="menu-toggle" onclick="document.body.classList.toggle('nav-open')" aria-label="Menu">{% include "icons/menu.svg" %}</button>
-    <div id="jobbar" hx-get="/activity/live" hx-trigger="load, every 3s" hx-swap="innerHTML"></div>
+    <div id="jobbar" data-last-job-done="{{ last_job_done | default(0) }}" hx-get="/activity/live" hx-trigger="load, every 3s" hx-swap="innerHTML"></div>
     {% block content %}{% endblock %}
   </main>
 </div>

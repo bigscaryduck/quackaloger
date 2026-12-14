@@ -2,6 +2,7 @@
 {% from "_macros.html" import preset_chip %}
 {% block title %}{{ lib.name }}{% endblock %}
 {% block content %}
+<div id="lib-head" data-live>
 <div class="page-head">
   <div style="min-width:0">
     <div class="row" style="gap:10px">
@@ -35,6 +36,7 @@
   </a>
   {% endfor %}
 </nav>
+</div>
 
 <div class="toolbar">
   <form class="search" hx-get="/libraries/{{ lib.id }}" hx-target="#item-list" hx-trigger="input changed delay:250ms from:input, submit"

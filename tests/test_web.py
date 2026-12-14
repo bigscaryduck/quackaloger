@@ -109,3 +109,17 @@ def test_form_validation_and_ui_helpers(client, env):
     assert r.status_code == 200 and "Looks good" in r.text
     r = client.post("/ui/pattern-preview", data={"preset": "bookorbit", "pattern": "{author}/[{series} {sequence:02} - ]{title}"})
     assert "Brandon Sanderson/Mistborn 01 - The Final Empire" in r.text
+
+
+def test_job_bar_reports_finished_jobs_for_live_refresh(client, env):
+    from quackaloger.db import session_scope
+    from quackaloger.models import Job
+
+    page = client.get("/")
+    assert 'data-last-job-done="0"' in page.text
+    assert "data-live" in page.text
+    with session_scope() as s:
+        s.add(Job(kind="scan", title="Scan", status="done"))
+        s.commit()
+    live = client.get("/activity/live")
+    assert 'data-last-job-done="1"' in live.text
