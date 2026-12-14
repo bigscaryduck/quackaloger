@@ -36,7 +36,6 @@
   </a>
   {% endfor %}
 </nav>
-</div>
 
 <div class="toolbar">
   <form class="search" hx-get="/libraries/{{ lib.id }}" hx-target="#item-list" hx-trigger="input changed delay:250ms from:input, submit"
@@ -46,6 +45,17 @@
     <input type="search" name="q" value="{{ q }}" placeholder="Search title, author or folder" data-search autocomplete="off">
   </form>
   <span class="faint small">Press <span class="kbd">/</span> to search</span>
+  {% if tab == 'review' and counts.review %}
+  <form method="post" action="/libraries/{{ lib.id }}/bulk" class="toolbar-end">
+    <input type="hidden" name="action" value="reidentify">
+    <input type="hidden" name="all_in_tab" value="1">
+    <input type="hidden" name="tab" value="review">
+    <input type="hidden" name="q" value="{{ q }}">
+    <button class="btn" title="Search the catalog again for every book in To review{{ ' matching your search' if q }}. Matches you picked by hand are kept.">
+      {% include "icons/refresh.svg" %}{{ 'Look up these again' if q else 'Look up all again' }}</button>
+  </form>
+  {% endif %}
+</div>
 </div>
 
 {% include "partials/library_list.html" %}

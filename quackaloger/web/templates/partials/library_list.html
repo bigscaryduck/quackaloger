@@ -76,6 +76,8 @@
         <button type="button" class="btn btn-ok btn-sm" hx-post="/libraries/{{ lib.id }}/items/{{ r.item.id }}/approve"
                 hx-target="#row-{{ r.item.id }}" hx-swap="outerHTML swap:300ms" title="Add to {{ lib.name }}">{% include "icons/check.svg" %}Add</button>
         <a class="btn btn-sm" href="/items/{{ r.item.id }}?lib={{ lib.id }}&back=/libraries/{{ lib.id }}?tab={{ tab }}">{% include "icons/edit.svg" %}Fix</a>
+        <button type="button" class="btn btn-ghost btn-sm icon-btn" hx-post="/libraries/{{ lib.id }}/items/{{ r.item.id }}/reidentify"
+                hx-swap="none" title="Look it up again" aria-label="Look up {{ r.display.title }} again">{% include "icons/refresh.svg" %}</button>
         <button type="button" class="btn btn-ghost btn-sm icon-btn" hx-post="/libraries/{{ lib.id }}/items/{{ r.item.id }}/ignore"
                 hx-target="#row-{{ r.item.id }}" hx-swap="outerHTML swap:300ms" title="Ignore in {{ lib.name }}">{% include "icons/eye-off.svg" %}</button>
         {% elif tab == 'ignored' %}
