@@ -1,0 +1,18 @@
+<div class="picker-head">
+  {% if parent %}
+  <a class="btn btn-ghost btn-sm icon-btn" title="Up one level" hx-get="/ui/browse?path={{ parent | urlencode }}&target={{ target }}" hx-target="closest .picker">{% include "icons/back.svg" %}</a>
+  {% elif cur %}
+  <a class="btn btn-ghost btn-sm icon-btn" title="All roots" hx-get="/ui/browse?target={{ target }}" hx-target="closest .picker">{% include "icons/back.svg" %}</a>
+  {% endif %}
+  <span class="cur">{{ cur or "Choose a starting folder" }}</span>
+  {% if cur %}<button class="btn btn-primary btn-sm" data-pick-folder="{{ cur }}" data-target="{{ target }}">Use this folder</button>{% endif %}
+  <button class="btn btn-ghost btn-sm icon-btn" data-close-picker title="Close">{% include "icons/x.svg" %}</button>
+</div>
+<div class="picker-list">
+  {% if error %}<div class="empty small">Can't open this folder: {{ error }}</div>{% endif %}
+  {% for e in entries %}
+  <a href="#" hx-get="/ui/browse?path={{ e.path | urlencode }}&target={{ target }}" hx-target="closest .picker">{% include "icons/folder.svg" %}{{ e.name }}</a>
+  {% else %}
+  {% if not error %}<div class="empty small">No sub-folders here.</div>{% endif %}
+  {% endfor %}
+</div>

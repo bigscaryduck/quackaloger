@@ -1,0 +1,38 @@
+{% macro conf(value, label=None) -%}
+<span class="conf {{ value | conf }}" title="Match confidence">
+  <span class="conf-bar"><i style="width: {{ value | pct }}%"></i></span>{{ label if label else (value | pct) ~ '%' }}
+</span>
+{%- endmacro %}
+
+{% macro status_chip(item) -%}
+{% if item.status == 'confirmed' %}<span class="chip chip-ok">{% include "icons/check.svg" %}Confirmed by you</span>
+{% elif item.status == 'matched' %}<span class="chip chip-info">{{ item.match_provider | capitalize }} match</span>
+{% elif item.status == 'unmatched' %}<span class="chip chip-warn">Not matched</span>
+{% elif item.status == 'waiting' %}<span class="chip">{% include "icons/clock.svg" %}Downloading</span>
+{% elif item.status == 'new' %}<span class="chip">{% include "icons/clock.svg" %}Queued</span>
+{% elif item.status == 'missing' %}<span class="chip chip-danger">Source removed</span>
+{% elif item.status == 'error' %}<span class="chip chip-danger">Lookup failed</span>
+{% endif %}
+{%- endmacro %}
+
+{% macro entry_chip(entry) -%}
+{% if not entry %}<span class="chip">Not evaluated yet</span>
+{% elif entry.state == 'approved' and entry.sync_state == 'synced' %}<span class="chip chip-ok">{% include "icons/check.svg" %}In library</span>
+{% elif entry.state == 'approved' and entry.sync_state == 'error' %}<span class="chip chip-danger">{% include "icons/alert.svg" %}Couldn't link</span>
+{% elif entry.state == 'approved' %}<span class="chip chip-info">Adding</span>
+{% elif entry.state == 'ignored' %}<span class="chip">{% include "icons/eye-off.svg" %}Ignored</span>
+{% else %}<span class="chip chip-accent">Waiting for review</span>
+{% endif %}
+{%- endmacro %}
+
+{% macro preset_chip(lib, preset) -%}
+<span class="chip chip-preset"><span class="preset-dot preset-{{ lib.preset }}"></span>{{ preset.label }}</span>
+{%- endmacro %}
+
+{% macro folder_field(name, value, placeholder, hx_attrs='') -%}
+<div class="input-group">
+  <input type="text" class="mono" id="{{ name }}" name="{{ name }}" value="{{ value or '' }}" placeholder="{{ placeholder }}" {{ hx_attrs | safe }}>
+  <button type="button" class="btn" hx-get="/ui/browse?target={{ name }}&path={{ (value or '') | urlencode }}" hx-target="#picker-{{ name }}">{% include "icons/folder.svg" %}Browse</button>
+</div>
+<div class="picker" id="picker-{{ name }}"></div>
+{%- endmacro %}

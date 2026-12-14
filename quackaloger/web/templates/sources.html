@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% from "_macros.html" import folder_field %}
+{% block title %}Download folders{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Download folders</h1>
+    <div class="sub">Folders Quackaloger reads from. Each can feed several libraries. Nothing in them is ever moved, renamed or edited.</div></div>
+</div>
+<div class="stack">
+  {% for r in rows %}
+  <section class="card">
+    <div class="card-head">
+      <div style="min-width:0"><h2>{{ r.src.name }}</h2><div class="mono muted small">{{ r.src.path }}</div></div>
+      <div class="actions">
+        {% if not r.exists %}<span class="chip chip-danger">{% include "icons/alert.svg" %}Folder not found</span>{% endif %}
+        <form method="post" action="/sources/{{ r.src.id }}/scan"><button class="btn btn-sm">{% include "icons/refresh.svg" %}Scan now</button></form>
+      </div>
+    </div>
+    <div class="card-body grid grid-2">
+      <div>
+        <div class="row" style="flex-wrap:wrap; gap:6px">
+          <span class="chip">{{ r.total }} found</span>
+          {% if r.counts.get('matched') or r.counts.get('confirmed') %}<span class="chip chip-ok">{{ r.counts.get('matched', 0) + r.counts.get('confirmed', 0) }} matched</span>{% endif %}
+          {% if r.counts.get('unmatched') %}<span class="chip chip-warn">{{ r.counts.unmatched }} not matched</span>{% endif %}
+          {% if r.counts.get('waiting') %}<span class="chip">{{ r.counts.waiting }} downloading</span>{% endif %}
+          {% if r.counts.get('missing') %}<span class="chip chip-danger">{{ r.counts.missing }} removed</span>{% endif %}
+        </div>
+        <p class="muted small" style="margin-top:10px">Last scanned {{ r.src.last_scan_at | ago }}.
+          Used by {% for l in r.libs %}<a class="link" href="/libraries/{{ l.id }}">{{ l.name }}</a>{{ ", " if not loop.last }}{% else %}no library yet{% endfor %}.</p>
+      </div>
+      <form method="post" action="/sources/{{ r.src.id }}">
+        <div class="grid grid-2" style="gap:10px">
+          <div><label class="small">Name</label><input type="text" name="name" value="{{ r.src.name }}"></div>
+          <div><label class="small">Full rescan every (minutes, 0 = off)</label><input type="number" min="0" name="scan_interval_minutes" value="{{ r.src.scan_interval_minutes }}"></div>
+        </div>
+        <label class="check" style="margin-top:10px"><input type="checkbox" name="watch" {{ 'checked' if r.src.watch }}>
+          <span>Watch for new downloads<div class="hint">Checks every few seconds and picks up new books without waiting for the next full rescan.</div></span></label>
+        <div class="actions" style="justify-content:space-between">
+          <button class="btn btn-sm">Save</button>
+          {% if not r.libs %}<button class="btn btn-sm btn-danger" formaction="/sources/{{ r.src.id }}/delete">Remove</button>{% endif %}
+        </div>
+      </form>
+    </div>
+  </section>
+  {% endfor %}
+
+  <section class="card">
+    <div class="card-head"><h2>Add a download folder</h2></div>
+    <form class="card-body" method="post" action="/sources">
+      <div class="field"><label for="path">Folder</label>{{ folder_field('path', '', '/data/downloads/audiobooks') }}</div>
+      <div class="field" style="max-width:360px"><label for="src-name">Name (optional)</label><input type="text" id="src-name" name="name" placeholder="Audiobook downloads"></div>
+      <button class="btn btn-primary">{% include "icons/plus.svg" %}Add folder</button>
+      <span class="hint">Usually you add folders while creating a library instead.</span>
+    </form>
+  </section>
+</div>
+{% endblock %}

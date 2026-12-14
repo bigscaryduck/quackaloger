@@ -1,46 +1,46 @@
 {% extends "base.html" %}
-{% block title %}Settings · Quackaloger{% endblock %}
+{% block title %}Settings{% endblock %}
 {% block content %}
-<h1>Settings</h1>
-<p class="meta">Global defaults shared with the CLI (written to the user config). Per-library overrides live on each library.</p>
-
+<div class="page-head"><div><h1>Settings</h1><div class="sub">Apply to every library. Per-library options live in each library's settings.</div></div></div>
 <form method="post" action="/settings">
-  <fieldset>
-    <legend>AI matching</legend>
-    <div class="field inline">
-      <input type="checkbox" name="enable_ai" id="enable_ai" {% if enable_ai %}checked{% endif %}>
-      <label for="enable_ai" style="margin:0">Enable AI-assisted matching</label>
+  <section class="form-section">
+    <div class="lead"><h2>Matching</h2><p>Where book details come from and how picky automatic matching is.</p></div>
+    <div>
+      <div class="field" style="max-width:360px"><label for="audible_region">Audible region</label>
+        <select id="audible_region" name="audible_region">{% for k, label in regions %}<option value="{{ k }}" {{ 'selected' if prefs.audible_region == k }}>{{ label }}</option>{% endfor %}</select>
+        <div class="hint">Use the store your books come from; titles and series names differ by region.</div></div>
+      <label class="check"><input type="checkbox" name="use_audnexus" {{ 'checked' if prefs.use_audnexus }}><span>Use Audnexus as a fallback for ASIN lookups</span></label>
+      <div class="field" style="max-width:360px"><label for="min_match_score">Lowest score that still counts as a match (%)</label>
+        <input type="number" id="min_match_score" name="min_match_score" min="10" max="100" value="{{ (prefs.min_match_score * 100) | int }}">
+        <div class="hint">Below this, a book is shown as "Not matched" and uses its file tags. Libraries have their own, higher bar for adding automatically.</div></div>
+      <div class="field" style="max-width:360px"><label for="request_delay">Pause between lookups (seconds)</label>
+        <input type="number" step="0.1" id="request_delay" name="request_delay" min="0" max="10" value="{{ prefs.request_delay }}"></div>
     </div>
-    <div class="field">
-      <label>Provider</label>
-      <select name="provider">
-        <option value="openai" {% if provider == 'openai' %}selected{% endif %}>openai</option>
-        <option value="anthropic" {% if provider == 'anthropic' %}selected{% endif %}>anthropic</option>
-      </select>
+  </section>
+  <section class="form-section">
+    <div class="lead"><h2>Watching</h2><p>How new downloads are picked up.</p></div>
+    <div>
+      <div class="field" style="max-width:360px"><label for="settle_seconds">Wait until files stop changing for (seconds)</label>
+        <input type="number" id="settle_seconds" name="settle_seconds" min="0" max="3600" value="{{ prefs.settle_seconds }}">
+        <div class="hint">Stops half-downloaded books from being matched. Folders with .part or .!qB files always wait.</div></div>
+      <div class="field" style="max-width:360px"><label for="watch_debounce_seconds">Group file changes for (seconds)</label>
+        <input type="number" id="watch_debounce_seconds" name="watch_debounce_seconds" min="2" max="600" value="{{ prefs.watch_debounce_seconds }}"></div>
     </div>
-    <div class="field">
-      <label>Model (optional — blank uses release default)</label>
-      <input type="text" name="model" value="{{ model }}" placeholder="e.g. gpt-4o-mini / claude-haiku-4-5">
-    </div>
-  </fieldset>
-
-  <fieldset>
-    <legend>API keys</legend>
-    <p class="help">Leave blank to keep the current value (or to rely on environment variables, which take precedence). Stored values are never shown.</p>
-    <div class="field">
-      <label>OpenAI {% if has_openai %}<span class="badge ok">set</span>{% else %}<span class="badge warn">not set</span>{% endif %}</label>
-      <input type="password" name="openai_key" autocomplete="off" placeholder="sk-…">
-    </div>
-    <div class="field">
-      <label>Anthropic {% if has_anthropic %}<span class="badge ok">set</span>{% else %}<span class="badge warn">not set</span>{% endif %}</label>
-      <input type="password" name="anthropic_key" autocomplete="off" placeholder="sk-ant-…">
-    </div>
-    <div class="field">
-      <label>TMDB (Plex domains) {% if has_tmdb %}<span class="badge ok">set</span>{% else %}<span class="badge warn">not set</span>{% endif %}</label>
-      <input type="password" name="tmdb_key" autocomplete="off" placeholder="TMDB v3 API key">
-    </div>
-  </fieldset>
-
-  <button class="btn primary" type="submit">Save settings</button>
+  </section>
+  <div class="form-foot"><button class="btn btn-primary btn-lg">Save settings</button></div>
 </form>
+
+<section class="card" style="margin-top: 24px">
+  <div class="card-head"><h2>System</h2></div>
+  <div class="card-body">
+    <dl class="kv">
+      <dt>Version</dt><dd>{{ version }}</dd>
+      <dt>Config and database</dt><dd>{{ settings.config_dir }}</dd>
+      <dt>Folder picker roots</dt><dd>{{ settings.browse_root_list | join(", ") }}</dd>
+      <dt>File watching</dt><dd>{{ "polling (right for Unraid user shares)" if settings.watch_polling else "inotify" }}</dd>
+    </dl>
+    <div class="callout" style="margin-top:16px">{% include "icons/link.svg" %}
+      <div><b>Hard links on Unraid</b>Turn on Settings, Global Share Settings, "Tunable (support Hard Links)". Keep downloads and libraries in one share (for example /mnt/user/data) and map that whole share into this container as /data.</div></div>
+  </div>
+</section>
 {% endblock %}

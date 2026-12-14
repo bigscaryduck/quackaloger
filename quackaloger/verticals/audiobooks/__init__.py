@@ -1,0 +1,277 @@
+"""Audiobooks vertical: Audiobookshelf and Book Orbit libraries from raw downloads."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from pathlib import PurePosixPath
+from typing import Any
+
+from quackaloger.core import naming
+from quackaloger.core.verticals import (
+    FieldSpec,
+    MatchCandidate,
+    Placement,
+    PlannedFile,
+    PresetSpec,
+    ProgressFn,
+    ScannedItem,
+    register,
+)
+from quackaloger.verticals.audiobooks import identify as ident
+from quackaloger.verticals.audiobooks import providers, scanner, sidecars
+
+TOKENS = ["author", "authors", "title", "subtitle", "series", "sequence", "narrator", "year", "asin", "publisher"]
+
+ABS_PATTERN = "{author}/[{series}/][Book {sequence} - ]{title}[ {{{narrator}}}]"
+ORBIT_PATTERN = "{author}/[{series} {sequence:02} - ]{title}"
+
+COMMON_DEFAULTS = {
+    "write_opf": True,
+    "link_cover": True,
+    "include_extras": True,
+    "on_source_removed": "keep",
+}
+
+LIST_FIELDS = {"authors", "narrators", "genres"}
+META_FIELDS = ["title", "subtitle", "authors", "narrators", "series", "sequence", "year", "publisher",
+               "description", "genres", "asin", "isbn", "language", "release_date", "runtime_min"]
+
+
+class AudiobooksVertical:
+    id = "audiobooks"
+    label = "Audiobooks"
+    item_noun = "audiobook"
+    item_noun_plural = "audiobooks"
+    icon = "headphones"
+
+    # -- configuration ----------------------------------------------------
+
+    def presets(self) -> list[PresetSpec]:
+        return [
+            PresetSpec(
+                id="audiobookshelf", label="Audiobookshelf",
+                tagline="Author / Series / Book N - Title {Narrator}",
+                description=(
+                    "The layout Audiobookshelf documents. Series and book number are in the folder name, "
+                    "the narrator goes in curly braces, discs stay in Disc N sub-folders, and a metadata.opf "
+                    "is written next to the audio."
+                ),
+                defaults={"pattern": ABS_PATTERN, **COMMON_DEFAULTS},
+                tokens=TOKENS,
+            ),
+            PresetSpec(
+                id="bookorbit", label="Book Orbit",
+                tagline="Author / Series 01 - Title, plus metadata.opf",
+                description=(
+                    "One folder per book under its author, which is what Book Orbit's Folder as Book mode wants. "
+                    "Series and number come from metadata.opf, so put \"metadata.opf file\" first in the "
+                    "library's metadata sources. Book numbers are zero padded so they sort."
+                ),
+                defaults={"pattern": ORBIT_PATTERN, **COMMON_DEFAULTS},
+                tokens=TOKENS,
+            ),
+            PresetSpec(
+                id="custom", label="Custom",
+                tagline="Your own folder pattern",
+                description="Start from the Audiobookshelf layout and change the pattern however you like.",
+                defaults={"pattern": ABS_PATTERN, **COMMON_DEFAULTS},
+                tokens=TOKENS,
+            ),
+        ]
+
+    def preset(self, preset_id: str) -> PresetSpec:
+        for p in self.presets():
+            if p.id == preset_id:
+                return p
+        return self.presets()[0]
+
+    def fields(self) -> list[FieldSpec]:
+        return [
+            FieldSpec("title", "Title", wide=True),
+            FieldSpec("subtitle", "Subtitle", wide=True),
+            FieldSpec("authors", "Authors", "list", help="Separate several with commas"),
+            FieldSpec("narrators", "Narrators", "list", help="Separate several with commas"),
+            FieldSpec("series", "Series"),
+            FieldSpec("sequence", "Book #", "text", help="1, 2, 2.5 ..."),
+            FieldSpec("year", "Year"),
+            FieldSpec("publisher", "Publisher"),
+            FieldSpec("asin", "ASIN"),
+            FieldSpec("genres", "Genres", "list"),
+            FieldSpec("description", "Description", "textarea", wide=True),
+        ]
+
+    # -- scanning ------------------------------------------------------------
+
+    def scan(self, source_root: str, progress: ProgressFn | None = None) -> list[ScannedItem]:
+        return scanner.scan(source_root, progress)
+
+    # -- metadata ------------------------------------------------------------
+
+    def effective(self, item: Any) -> dict[str, Any]:
+        detected = dict(item.detected or {})
+        meta: dict[str, Any] = {k: detected.get(k) for k in META_FIELDS if detected.get(k) not in (None, "", [])}
+        for k, v in (item.matched or {}).items():
+            if v not in (None, "", []):
+                meta[k] = v
+        for k, v in (item.overrides or {}).items():
+            meta[k] = v
+        meta.setdefault("title", detected.get("source_hints", {}).get("title") or PurePosixPath(item.source_rel).name)
+        meta["duration_s"] = detected.get("duration_s", 0)
+        return meta
+
+    def display(self, meta: dict[str, Any]) -> dict[str, str]:
+        authors = meta.get("authors") or []
+        series = meta.get("series") or ""
+        seq = meta.get("sequence") or ""
+        return {
+            "title": meta.get("title") or "Untitled",
+            "creator": ", ".join(authors) if authors else "Unknown author",
+            "series_line": f"{series} #{seq}" if series and seq else series,
+            "people_line": ", ".join(meta.get("narrators") or []),
+            "sort": f"{(authors[0] if authors else '').lower()}|{series.lower()}|{str(seq).zfill(6)}|{(meta.get('title') or '').lower()}",
+        }
+
+    def template_values(self, meta: dict[str, Any]) -> dict[str, Any]:
+        authors = meta.get("authors") or ["Unknown Author"]
+        narrators = meta.get("narrators") or []
+        return {
+            "author": authors[0],
+            "authors": ", ".join(authors[:3]),
+            "title": meta.get("title") or "Unknown Title",
+            "subtitle": meta.get("subtitle") or "",
+            "series": meta.get("series") or "",
+            "sequence": meta.get("sequence") or "",
+            "narrator": ", ".join(narrators[:3]),
+            "year": meta.get("year") or "",
+            "asin": meta.get("asin") or "",
+            "publisher": meta.get("publisher") or "",
+        }
+
+    def sample_meta(self) -> dict[str, Any]:
+        return {"authors": ["Brandon Sanderson"], "title": "The Final Empire", "series": "Mistborn",
+                "sequence": "1", "narrators": ["Michael Kramer"], "year": "2006", "asin": "B002UZMLXM"}
+
+    def parse_field(self, name: str, raw: str) -> Any:
+        raw = (raw or "").strip()
+        if name in LIST_FIELDS:
+            from quackaloger.verticals.audiobooks.parsing import split_people
+
+            if name == "genres":
+                return [g.strip() for g in raw.split(",") if g.strip()]
+            return split_people(raw.replace(";", ","))
+        if name == "sequence":
+            from quackaloger.verticals.audiobooks.parsing import normalize_sequence
+
+            return normalize_sequence(raw) or ""
+        if name == "asin":
+            return raw.upper()
+        return raw
+
+    def format_field(self, name: str, value: Any) -> str:
+        if isinstance(value, list):
+            return ", ".join(str(v) for v in value)
+        return "" if value is None else str(value)
+
+    # -- identification -------------------------------------------------------
+
+    def identify(self, item: Any, prefs: dict[str, Any]) -> list[MatchCandidate]:
+        local = self.effective_for_matching(item)
+        audible, audnexus = providers.build_providers(prefs)
+        found: dict[str, MatchCandidate] = {}
+
+        asin = local.get("asin")
+        if asin:
+            c = audible.get(asin) or (audnexus.get(asin) if audnexus else None)
+            if c:
+                found[c.external_id] = c
+        if not found or not asin:
+            for q in ident.queries(local):
+                for c in audible.search(**q, limit=8):
+                    found.setdefault(c.external_id, c)
+                if len(found) >= 12:
+                    break
+        return self._rank(local, list(found.values()))
+
+    def search(self, query: dict[str, str], item: Any, prefs: dict[str, Any]) -> list[MatchCandidate]:
+        local = self.effective_for_matching(item)
+        audible, _ = providers.build_providers(prefs)
+        q = {k: v for k, v in query.items() if v and k in ("title", "author", "keywords")}
+        if not q:
+            return []
+        return self._rank(local, audible.search(**q, limit=15))
+
+    def lookup(self, external_id: str, item: Any, prefs: dict[str, Any]) -> MatchCandidate | None:
+        audible, audnexus = providers.build_providers(prefs)
+        asin = external_id.strip().upper()
+        c = audible.get(asin) or (audnexus.get(asin) if audnexus else None)
+        if c:
+            c.score, why = ident.score(self.effective_for_matching(item), c)
+            c.data["why"] = why
+        return c
+
+    def effective_for_matching(self, item: Any) -> dict[str, Any]:
+        """What we know locally, ignoring any previous provider match."""
+        det = dict(item.detected or {})
+        local = {k: det.get(k) for k in META_FIELDS if det.get(k)}
+        local["source_hints"] = det.get("source_hints", {})
+        local["duration_s"] = det.get("duration_s", 0)
+        for k, v in (item.overrides or {}).items():
+            if v:
+                local[k] = v
+        if not local.get("title"):
+            local["title"] = local["source_hints"].get("title", "")
+        if not local.get("authors"):
+            local["authors"] = local["source_hints"].get("authors", [])
+        return local
+
+    def _rank(self, local: dict[str, Any], cands: list[MatchCandidate]) -> list[MatchCandidate]:
+        for c in cands:
+            c.score, why = ident.score(local, c)
+            c.data["why"] = why
+        cands.sort(key=lambda c: c.score, reverse=True)
+        return cands
+
+    def candidate_summary(self, c: dict[str, Any]) -> dict[str, str]:
+        return {
+            "title": c.get("title", ""),
+            "subtitle": c.get("subtitle", ""),
+            "creator": ", ".join(c.get("authors") or []),
+            "people": ", ".join(c.get("narrators") or []),
+            "series": f"{c.get('series')} #{c.get('sequence')}" if c.get("series") and c.get("sequence") else c.get("series", ""),
+            "year": c.get("year", ""),
+            "length": f"{int(c['runtime_min']) // 60}h {int(c['runtime_min']) % 60:02d}m" if c.get("runtime_min") else "",
+        }
+
+    # -- output ------------------------------------------------------------------
+
+    def plan_placement(self, item: Any, files: Iterable[Any], meta: dict[str, Any],
+                       options: dict[str, Any], preset: str) -> Placement:
+        pattern = options.get("pattern") or self.preset(preset).defaults["pattern"]
+        folder = naming.render(pattern, self.template_values(meta), TOKENS)
+        planned: list[PlannedFile] = []
+        used: set[str] = set()
+        for f in sorted(files, key=lambda f: f.position):
+            name = PurePosixPath(f.rel_path).name
+            if f.role == "media":
+                sub = f"{folder}/{f.group}" if f.group else folder
+                dest = f"{sub}/{naming.sanitize_segment(name) or name}"
+            elif f.role == "cover":
+                if not options.get("link_cover", True):
+                    continue
+                dest = f"{folder}/cover{PurePosixPath(name).suffix.lower()}"
+            elif f.role == "extra":
+                if not options.get("include_extras", True):
+                    continue
+                dest = f"{folder}/{naming.sanitize_segment(name) or name}"
+            else:
+                continue
+            if dest in used:
+                continue
+            used.add(dest)
+            planned.append(PlannedFile(dest_rel=dest, src_rel=f.rel_path))
+        if options.get("write_opf", True):
+            planned.append(PlannedFile(dest_rel=f"{folder}/metadata.opf", content=sidecars.build_opf(meta)))
+        return Placement(folder_rel=folder, files=planned)
+
+
+VERTICAL = register(AudiobooksVertical())

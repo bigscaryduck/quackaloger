@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% from "_macros.html" import preset_chip %}
+{% block title %}{{ lib.name }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div style="min-width:0">
+    <div class="row" style="gap:10px">
+      <h1>{{ lib.name }}</h1>
+      {{ preset_chip(lib, preset) }}
+    </div>
+    <div class="sub">
+      <span class="mono" title="Library folder">{{ lib.output_path }}</span>
+      <span class="faint">from</span>
+      <span class="mono" title="Download folder">{{ source.path if source else "?" }}</span>
+    </div>
+    <div class="sub small">
+      {% if lib.preflight_ok %}<span class="health" style="color: var(--ok)">{% include "icons/link.svg" %}{{ lib.link_mode | link_label }} working</span>
+      {% elif lib.preflight_ok == false %}<span class="health" style="color: var(--danger)">{% include "icons/alert.svg" %}{{ lib.preflight_message }}</span>{% endif %}
+      <span>·</span>
+      <span>{{ "Adds matches at " ~ (lib.auto_threshold | pct) ~ "% or better automatically" if lib.approval_mode == "auto" else "Every book waits for your approval" }}</span>
+      <span>·</span>
+      <span>Last scan {{ source.last_scan_at | ago if source else "never" }}</span>
+    </div>
+  </div>
+  <div class="actions">
+    <form method="post" action="/libraries/{{ lib.id }}/scan"><button class="btn">{% include "icons/refresh.svg" %}Scan downloads</button></form>
+    <a class="btn" href="/libraries/{{ lib.id }}/settings">{% include "icons/gear.svg" %}Settings</a>
+  </div>
+</div>
+
+<nav class="tabs">
+  {% for key, label in tabs %}
+  <a class="tab {{ key }} {{ 'active' if tab == key }}" href="/libraries/{{ lib.id }}?tab={{ key }}">
+    {{ label }} <span class="count {{ 'has' if counts[key] }}">{{ counts[key] }}</span>
+  </a>
+  {% endfor %}
+</nav>
+
+<div class="toolbar">
+  <form class="search" hx-get="/libraries/{{ lib.id }}" hx-target="#item-list" hx-trigger="input changed delay:250ms from:input, submit"
+        hx-push-url="true" hx-select="#item-list" hx-swap="outerHTML">
+    <input type="hidden" name="tab" value="{{ tab }}">
+    {% include "icons/search.svg" %}
+    <input type="search" name="q" value="{{ q }}" placeholder="Search title, author or folder" data-search autocomplete="off">
+  </form>
+  <span class="faint small">Press <span class="kbd">/</span> to search</span>
+</div>
+
+{% include "partials/library_list.html" %}
+{% endblock %}

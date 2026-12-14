@@ -1,24 +1,55 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}Quackaloger{% endblock %}</title>
-  <link rel="stylesheet" href="/static/app.css">
+  <title>{% block title %}Quackaloger{% endblock %} · Quackaloger</title>
+  <link rel="icon" href="/static/duck.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/app.css?v={{ version }}">
+  <script src="/static/htmx.min.js?v={{ version }}" defer></script>
+  <script src="/static/app.js?v={{ version }}" defer></script>
 </head>
-<body>
-  <header class="topbar">
-    <a class="brand" href="/">🦆 Quackaloger</a>
+<body hx-boost="false">
+<div class="shell">
+  <aside class="sidebar" id="sidebar">
+    <a class="brand" href="/">
+      <img src="/static/duck.svg" alt="" width="28" height="28">
+      <span>Quackaloger</span>
+    </a>
     <nav>
-      <a href="/">Dashboard</a>
-      <a href="/runs">History</a>
-      <a href="/settings">Settings</a>
+      <a href="/" class="nav-link {% if page == 'dashboard' %}active{% endif %}">
+        {% include "icons/home.svg" %}<span>Overview</span>
+      </a>
+      <div class="nav-section">
+        <span>Libraries</span>
+        <a href="/libraries/new" class="nav-add" title="New library" aria-label="New library">{% include "icons/plus.svg" %}</a>
+      </div>
+      {% for n in nav_libraries or [] %}
+      <a href="/libraries/{{ n.lib.id }}" class="nav-link nav-lib {% if nav_active == n.lib.id %}active{% endif %}">
+        <span class="preset-dot preset-{{ n.lib.preset }}" title="{{ n.preset_label }}"></span>
+        <span class="nav-label">{{ n.lib.name }}</span>
+        {% if n.errors %}<span class="badge badge-danger" title="{{ n.errors }} with problems">{{ n.errors }}</span>{% endif %}
+        {% if n.pending %}<span class="badge badge-review" title="{{ n.pending }} to review">{{ n.pending }}</span>{% endif %}
+      </a>
+      {% else %}
+      <a href="/libraries/new" class="nav-link nav-muted">{% include "icons/plus.svg" %}<span>Create your first library</span></a>
+      {% endfor %}
+      <div class="nav-section"><span>System</span></div>
+      <a href="/sources" class="nav-link {% if page == 'sources' %}active{% endif %}">{% include "icons/folder.svg" %}<span>Download folders</span></a>
+      <a href="/activity" class="nav-link {% if page == 'activity' %}active{% endif %}">{% include "icons/pulse.svg" %}<span>Activity</span></a>
+      <a href="/settings" class="nav-link {% if page == 'settings' %}active{% endif %}">{% include "icons/gear.svg" %}<span>Settings</span></a>
     </nav>
-    <span class="ver">v{{ version }}</span>
-  </header>
-  <main>
+    <div class="sidebar-foot">v{{ version }}</div>
+  </aside>
+
+  <main class="main">
+    <button class="menu-toggle" onclick="document.body.classList.toggle('nav-open')" aria-label="Menu">{% include "icons/menu.svg" %}</button>
+    <div id="jobbar" hx-get="/activity/live" hx-trigger="load, every 3s" hx-swap="innerHTML"></div>
     {% block content %}{% endblock %}
   </main>
-  {% block scripts %}{% endblock %}
+</div>
+<div id="toasts" aria-live="polite">
+  {% if flash %}<div class="toast toast-{{ flash.kind }}">{{ flash.message }}</div>{% endif %}
+</div>
 </body>
 </html>

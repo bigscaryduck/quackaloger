@@ -2,80 +2,31 @@
 <Container version="2">
   <Name>Quackaloger</Name>
   <Repository>ghcr.io/bigscaryduck/quackaloger:latest</Repository>
-  <Registry>https://github.com/BigScaryDuck/quackaloger</Registry>
+  <Registry>https://github.com/bigscaryduck/quackaloger/pkgs/container/quackaloger</Registry>
   <Network>bridge</Network>
-  <MyIP/>
   <Shell>sh</Shell>
   <Privileged>false</Privileged>
-  <Support>https://github.com/BigScaryDuck/quackaloger/issues</Support>
-  <Project>https://github.com/BigScaryDuck/quackaloger</Project>
-  <Overview>Self-hosted web UI to organize audiobook (Audiobookshelf) and Plex movie/TV libraries. Scan a folder for a dry-run plan, review and approve moves per-item, execute, and undo any run. Optional folder-watch automatically organizes new files. No authentication — intended for a trusted LAN or behind your reverse proxy.
+  <Support>https://github.com/bigscaryduck/quackaloger/issues</Support>
+  <Project>https://github.com/bigscaryduck/quackaloger</Project>
+  <Overview>Quackaloger watches your audiobook downloads folder, works out which book each folder is (tags, folder names, Audible catalog), and builds tidy library folders for Audiobookshelf and Book Orbit using hard links. Your downloads are never renamed, moved or re-encoded, and the library copies use no extra disk space.
 
-Add each library inside the UI as a folder + domain (audiobooks, plex_movies, plex_tv). Keep each library's source and destination on the same Unraid user share so moves are fast renames rather than copies.</Overview>
-  <Category>MediaApp:Other Tools:Utilities:</Category>
+Set up one or more libraries in the web UI, each with its own output folder, folder layout and approval rule. Review and fix matches before or after they land.
+
+IMPORTANT: map ONE parent share to /data that contains both your downloads and your library folders (for example /mnt/user/data). Hard links cannot cross separate mounts. On Unraid also check Settings, Global Share Settings, "Tunable (support Hard Links)" is Yes.
+
+No login screen: keep it on your LAN or behind your reverse proxy.</Overview>
+  <Category>MediaApp:Books Tools:Utilities</Category>
   <WebUI>http://[IP]:[PORT:8080]/</WebUI>
-  <TemplateURL/>
-  <Icon>https://raw.githubusercontent.com/BigScaryDuck/quackaloger/main/icon.png</Icon>
+  <TemplateURL>https://raw.githubusercontent.com/bigscaryduck/quackaloger/main/unraid/quackaloger.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/bigscaryduck/quackaloger/main/icon.png</Icon>
   <ExtraParams/>
   <PostArgs/>
-  <CPUset/>
-  <DateInstalled/>
-  <DonateText/>
-  <DonateLink/>
-  <Description>Self-hosted media organizer with a web UI and folder-watch automation.</Description>
-  <Networking>
-    <Mode>bridge</Mode>
-    <Publish>
-      <Port>
-        <HostPort>8080</HostPort>
-        <ContainerPort>8080</ContainerPort>
-        <Protocol>tcp</Protocol>
-      </Port>
-    </Publish>
-  </Networking>
-  <Data>
-    <Volume>
-      <HostDir>/mnt/user/appdata/quackaloger</HostDir>
-      <ContainerDir>/config</ContainerDir>
-      <Mode>rw</Mode>
-    </Volume>
-    <Volume>
-      <HostDir>/mnt/user/media</HostDir>
-      <ContainerDir>/data</ContainerDir>
-      <Mode>rw</Mode>
-    </Volume>
-  </Data>
-  <Environment>
-    <Variable>
-      <Value>99</Value>
-      <Name>PUID</Name>
-      <Mode/>
-    </Variable>
-    <Variable>
-      <Value>100</Value>
-      <Name>PGID</Name>
-      <Mode/>
-    </Variable>
-    <Variable>
-      <Value>022</Value>
-      <Name>UMASK</Name>
-      <Mode/>
-    </Variable>
-    <Variable>
-      <Value>1</Value>
-      <Name>QUACK_WATCH_POLLING</Name>
-      <Mode/>
-    </Variable>
-  </Environment>
-  <Config Name="WebUI Port" Target="8080" Default="8080" Mode="tcp" Description="Web UI port" Type="Port" Display="always" Required="true" Mask="false">8080</Config>
-  <Config Name="Config / state" Target="/config" Default="/mnt/user/appdata/quackaloger" Mode="rw" Description="Persistent config, libraries, and saved plans" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/quackaloger</Config>
-  <Config Name="Media" Target="/data" Default="/mnt/user/media" Mode="rw" Description="Media root; add libraries under /data/..." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/media</Config>
-  <Config Name="PUID" Target="PUID" Default="99" Mode="" Description="User ID for file ownership" Type="Variable" Display="advanced" Required="true" Mask="false">99</Config>
-  <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="Group ID for file ownership" Type="Variable" Display="advanced" Required="true" Mask="false">100</Config>
-  <Config Name="UMASK" Target="UMASK" Default="022" Mode="" Description="File creation mask" Type="Variable" Display="advanced" Required="false" Mask="false">022</Config>
-  <Config Name="Watch polling" Target="QUACK_WATCH_POLLING" Default="1" Mode="" Description="Use polling for folder-watch (recommended on Unraid user shares)" Type="Variable" Display="advanced" Required="false" Mask="false">1</Config>
-  <Config Name="Browse roots" Target="QUACK_BROWSE_ROOTS" Default="/data" Mode="" Description="Colon-separated folders the UI directory browser may open. Defaults to /data. If you map more than one media share, add each container path here (e.g. /data:/data2)." Type="Variable" Display="advanced" Required="false" Mask="false">/data</Config>
-  <Config Name="OpenAI API Key" Target="QUACK_OPENAI_API_KEY" Default="" Mode="" Description="Optional: OpenAI key for AI-assisted matching" Type="Variable" Display="always" Required="false" Mask="true"></Config>
-  <Config Name="Anthropic API Key" Target="QUACK_ANTHROPIC_API_KEY" Default="" Mode="" Description="Optional: Anthropic key for AI-assisted matching" Type="Variable" Display="always" Required="false" Mask="true"></Config>
-  <Config Name="TMDB API Key" Target="QUACK_TMDB_API_KEY" Default="" Mode="" Description="Required for Plex movie/TV domains" Type="Variable" Display="always" Required="false" Mask="true"></Config>
+  <Description>Organize audiobook downloads into Audiobookshelf and Book Orbit libraries with hard links.</Description>
+  <Config Name="Web UI port" Target="8080" Default="8080" Mode="tcp" Description="Port for the web interface." Type="Port" Display="always" Required="true" Mask="false">8080</Config>
+  <Config Name="Appdata" Target="/config" Default="/mnt/user/appdata/quackaloger" Mode="rw" Description="Database, cover cache and logs." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/quackaloger</Config>
+  <Config Name="Data share" Target="/data" Default="/mnt/user/data" Mode="rw" Description="One share holding BOTH downloads and libraries, e.g. /mnt/user/data with downloads/audiobooks and media/audiobooks_abs inside. Must be a single mount for hard links." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/data</Config>
+  <Config Name="PUID" Target="PUID" Default="99" Description="User id that owns created files." Type="Variable" Display="advanced" Required="false" Mask="false">99</Config>
+  <Config Name="PGID" Target="PGID" Default="100" Description="Group id that owns created files." Type="Variable" Display="advanced" Required="false" Mask="false">100</Config>
+  <Config Name="UMASK" Target="UMASK" Default="002" Description="Permission mask for created folders and files." Type="Variable" Display="advanced" Required="false" Mask="false">002</Config>
+  <Config Name="TZ" Target="TZ" Default="America/New_York" Description="Time zone for the activity log." Type="Variable" Display="advanced" Required="false" Mask="false">America/New_York</Config>
 </Container>

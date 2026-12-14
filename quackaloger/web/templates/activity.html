@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Activity{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Activity</h1><div class="sub">Scans, lookups and library changes.</div></div></div>
+<div class="layout-2">
+  <section class="card">
+    <div class="card-head"><h2>What happened</h2></div>
+    <ul class="feed">
+      {% for e in events %}
+      <li><span class="dot dot-{{ e.level }}"></span>
+        {% if e.item_id %}<a href="/items/{{ e.item_id }}">{{ e.message }}</a>{% else %}<span>{{ e.message }}</span>{% endif %}
+        <span class="when">{{ e.ts | ago }}</span></li>
+      {% else %}<li class="muted">Nothing yet.</li>{% endfor %}
+    </ul>
+  </section>
+  <section class="card">
+    <div class="card-head"><h2>Jobs</h2></div>
+    <table class="table">
+      {% for j in jobs %}
+      <tr><td>
+        <div class="row" style="justify-content:space-between">
+          <b>{{ j.title }}</b>
+          {% if j.status == 'done' %}<span class="chip chip-ok">Done</span>{% elif j.status == 'failed' %}<span class="chip chip-danger">Failed</span>
+          {% elif j.status == 'running' %}<span class="chip chip-info">Running</span>{% else %}<span class="chip">Queued</span>{% endif %}
+        </div>
+        <div class="muted small">{{ j.message }} · {{ j.created_at | ago }}</div>
+        {% if j.log %}<details><summary>Log</summary><pre class="log">{{ j.log }}</pre></details>{% endif %}
+      </td></tr>
+      {% else %}<tr><td class="muted">No jobs yet.</td></tr>{% endfor %}
+    </table>
+  </section>
+</div>
+{% endblock %}

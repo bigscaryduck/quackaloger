@@ -1,0 +1,102 @@
+{% from "_macros.html" import conf %}
+<div id="item-list">
+<form method="post" action="/libraries/{{ lib.id }}/bulk" id="bulk-form">
+  <input type="hidden" name="tab" value="{{ tab }}">
+  <input type="hidden" name="q" value="{{ q }}">
+  {% if rows and tab in ('review', 'library', 'ignored', 'problems') %}
+  <div class="bulkbar" id="bulkbar">
+    <b><span data-count>0</span> selected</b>
+    {% if tab != 'library' %}<button class="btn btn-ok btn-sm" name="action" value="approve">{% include "icons/check.svg" %}Add to {{ lib.name }}</button>{% endif %}
+    {% if tab != 'ignored' %}<button class="btn btn-sm" name="action" value="ignore">{% include "icons/eye-off.svg" %}Ignore</button>{% endif %}
+    {% if tab in ('library', 'ignored') %}<button class="btn btn-sm" name="action" value="pending">{% include "icons/undo.svg" %}Back to review</button>{% endif %}
+  </div>
+  {% endif %}
+
+  {% if rows %}
+  <div class="list" style="margin-top: 10px">
+    <div class="list-head">
+      <input type="checkbox" id="select-all" aria-label="Select all">
+      <span></span>
+      <span>{{ vertical.item_noun | capitalize }}</span>
+      <span>Match</span>
+      <span>Goes to</span>
+      <span></span>
+    </div>
+    {% for r in rows %}
+    <div class="item-row" id="row-{{ r.item.id }}">
+      <input type="checkbox" name="item_ids" value="{{ r.item.id }}" aria-label="Select {{ r.display.title }}">
+      <a href="/items/{{ r.item.id }}?lib={{ lib.id }}&back=/libraries/{{ lib.id }}?tab={{ tab }}"><img class="cover" src="/items/{{ r.item.id }}/cover" alt="" loading="lazy"></a>
+      <div style="min-width:0">
+        <a class="t-title" href="/items/{{ r.item.id }}?lib={{ lib.id }}&back=/libraries/{{ lib.id }}?tab={{ tab }}" title="{{ r.display.title }}">{{ r.display.title }}</a>
+        <div class="t-sub">
+          {% if r.display.series_line %}<span class="t-series">{{ r.display.series_line }}</span> · {% endif %}{{ r.display.creator }}{% if r.display.people_line %} · <span class="faint">read by {{ r.display.people_line }}</span>{% endif %}
+        </div>
+        {% if r.issues or r.entry.sync_error %}
+        <div class="issues">
+          {% for i in r.issues %}<span class="chip chip-warn">{{ i }}</span>{% endfor %}
+          {% if r.entry.sync_error %}<span class="chip chip-danger" title="{{ r.entry.sync_error }}">{% include "icons/alert.svg" %}{{ r.entry.sync_error | truncate(60) }}</span>{% endif %}
+        </div>
+        {% endif %}
+      </div>
+      <div class="col-conf">
+        {% if r.item.status in ('matched', 'confirmed') %}
+          {{ conf(r.item.confidence, 'Confirmed' if r.item.status == 'confirmed' else None) }}
+          <div class="faint small">{{ 'by you' if r.item.status == 'confirmed' else r.item.match_provider | capitalize }}</div>
+        {% elif r.item.status == 'unmatched' %}
+          <span class="chip chip-warn">Not matched</span>
+          <div class="faint small">using file tags</div>
+        {% elif r.item.status in ('waiting', 'new') %}
+          <span class="chip">{% include "icons/clock.svg" %}{{ 'Downloading' if r.item.status == 'waiting' else 'Queued' }}</span>
+        {% elif r.item.status == 'missing' %}<span class="chip chip-danger">Source removed</span>
+        {% else %}<span class="chip chip-danger">Lookup failed</span>{% endif %}
+      </div>
+      <div class="col-target target" title="{{ lib.output_path }}/{{ r.target }}">
+        {% if r.target_error %}<span class="error-text">{{ r.target_error }}</span>
+        {% elif r.target %}{% include "icons/folder.svg" %}<span>{{ r.target }}</span>{% endif %}
+      </div>
+      <div class="row-actions">
+        {% if tab == 'review' %}
+        <button type="button" class="btn btn-ok btn-sm" hx-post="/libraries/{{ lib.id }}/items/{{ r.item.id }}/approve"
+                hx-target="#row-{{ r.item.id }}" hx-swap="outerHTML swap:300ms" title="Add to {{ lib.name }}">{% include "icons/check.svg" %}Add</button>
+        <a class="btn btn-sm" href="/items/{{ r.item.id }}?lib={{ lib.id }}&back=/libraries/{{ lib.id }}?tab={{ tab }}">{% include "icons/edit.svg" %}Fix</a>
+        <button type="button" class="btn btn-ghost btn-sm icon-btn" hx-post="/libraries/{{ lib.id }}/items/{{ r.item.id }}/ignore"
+                hx-target="#row-{{ r.item.id }}" hx-swap="outerHTML swap:300ms" title="Ignore in {{ lib.name }}">{% include "icons/eye-off.svg" %}</button>
+        {% elif tab == 'ignored' %}
+        <button type="button" class="btn btn-sm" hx-post="/libraries/{{ lib.id }}/items/{{ r.item.id }}/pending"
+                hx-target="#row-{{ r.item.id }}" hx-swap="outerHTML swap:300ms">{% include "icons/undo.svg" %}Un-ignore</button>
+        {% else %}
+        <a class="btn btn-sm" href="/items/{{ r.item.id }}?lib={{ lib.id }}&back=/libraries/{{ lib.id }}?tab={{ tab }}">{% include "icons/edit.svg" %}{{ 'Fix' if tab == 'problems' else 'Edit' }}</a>
+        {% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% if pages > 1 %}
+  <div class="pager">
+    <span>Page {{ page }} of {{ pages }} · {{ total }} total</span>
+    <span class="actions">
+      {% if page > 1 %}<a class="btn btn-sm" href="?tab={{ tab }}&q={{ q }}&page={{ page - 1 }}">Previous</a>{% endif %}
+      {% if page < pages %}<a class="btn btn-sm" href="?tab={{ tab }}&q={{ q }}&page={{ page + 1 }}">Next</a>{% endif %}
+    </span>
+  </div>
+  {% endif %}
+  {% else %}
+  <div class="list empty">
+    {% if q %}
+      <h3>No results for "{{ q }}"</h3><p>Try a shorter search, or another tab.</p>
+    {% elif tab == 'review' %}
+      <h3>All caught up</h3><p>Nothing is waiting for review in {{ lib.name }}. New downloads show up here when they need you.</p>
+    {% elif tab == 'library' %}
+      <h3>The library is empty so far</h3>
+      <p>{% if counts.review %}{{ counts.review }} {{ vertical.item_noun_plural }} are waiting in <a class="link" href="?tab=review">To review</a>.{% else %}Once books are approved they are linked into <span class="mono">{{ lib.output_path }}</span>.{% endif %}</p>
+    {% elif tab == 'problems' %}
+      <h3>No problems</h3><p>Every approved book is linked and every source file is where it should be.</p>
+    {% elif tab == 'downloading' %}
+      <h3>Nothing downloading</h3><p>Books show up here while their files are still changing, then move to review.</p>
+    {% else %}
+      <h3>Nothing ignored</h3><p>Ignored books stay out of this library but can be brought back any time.</p>
+    {% endif %}
+  </div>
+  {% endif %}
+</form>
+</div>

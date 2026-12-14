@@ -1,464 +1,56 @@
-"""Configuration loading, validation, and merging.
+"""Process-level settings, read from environment variables (``QUACK_*``).
 
-Precedence: CLI flags > environment variables > config.yaml > built-in defaults.
+User-editable preferences (metadata region, scan interval, ...) live in the
+database instead, see :mod:`quackaloger.core.prefs`.
 """
+
+from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
-from typing import Optional
 
-from quackaloger.constants import (
-    AUDIO_EXTENSIONS,
-    AUDIBLE_CATALOG_URL,
-    AUDNEXUS_BOOK_URL,
-    DEFAULT_AUDIBLE_REQUEST_DELAY,
-    DEFAULT_CONFIDENCE_THRESHOLD,
-    DEFAULT_GPT_MODEL,
-    DEFAULT_MAX_AUDIBLE_CANDIDATES,
-    IMAGE_EXTENSIONS,
-    TOOL_DIR_NAME,
-)
-from quackaloger import llm_models
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
-try:
-    import yaml
-except ImportError:
-    yaml = None
 
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="QUACK_", env_file=None, extra="ignore")
 
-# ---------------------------------------------------------------------------
-# Config dataclass
-# ---------------------------------------------------------------------------
+    host: str = "0.0.0.0"
+    port: int = 8080
+    log_level: str = "INFO"
 
-DEFAULT_DOMAIN_CONFIDENCE = {
-    "audiobooks": DEFAULT_CONFIDENCE_THRESHOLD,
-    "plex_movies": 0.82,
-    "plex_tv": 0.82,
-}
+    #: Where the SQLite database and other state live (the Docker ``/config`` volume).
+    config_dir: Path = Field(default_factory=lambda: Path(os.environ.get("XDG_CONFIG_HOME", "~/.config")).expanduser() / "quackaloger")
 
+    #: Folders the in-app folder picker may browse, separated by ``os.pathsep``.
+    browse_roots: str = "/data"
 
-@dataclass
-class Config:
-    """Frozen configuration for a single run."""
+    #: Use polling instead of inotify. Unraid user shares (shfs/FUSE) drop inotify events.
+    watch_polling: bool = True
 
-    # Paths
-    library_root: str = ""
-    tool_dir: str = ""
+    #: Start the folder watchers and the scheduler (tests turn this off).
+    background: bool = True
 
-    # Multi-domain / user-level (optional)
-    organize_domains: list = field(default_factory=lambda: ["audiobooks"])
-    domain_thresholds: dict = field(default_factory=dict)
-    llm_provider: str = "openai"  # openai | anthropic
-    anthropic_api_key: str = ""
-    anthropic_model: str = llm_models.DEFAULT_ANTHROPIC_HAIKU
-    tmdb_api_key: str = ""
-    user_path_audiobooks: str = ""
-    user_path_plex_movies: str = ""
-    user_path_plex_tv: str = ""
+    #: Optional override for the database URL (defaults to SQLite in ``config_dir``).
+    database_url: str | None = None
 
-    # Identification
-    confidence_threshold: float = DEFAULT_CONFIDENCE_THRESHOLD
-    audible_catalog_url: str = AUDIBLE_CATALOG_URL
-    audnexus_url: str = AUDNEXUS_BOOK_URL
-    audible_request_delay: float = DEFAULT_AUDIBLE_REQUEST_DELAY
-    max_audible_candidates: int = DEFAULT_MAX_AUDIBLE_CANDIDATES
-    openai_api_key: str = ""
-    openai_model: str = llm_models.DEFAULT_OPENAI_SMALL
-    enable_ai: bool = True
-    # Plex templates (Movie / TV Series + TMDB agent; include {tmdb-…} for stable matching)
-    plex_movie_folder_pattern: str = "{title} ({year}) {tmdb_hint}"
-    plex_movie_file_pattern: str = "{title} ({year}) {tmdb_hint}{ext}"
-    plex_tv_show_folder_pattern: str = "{show_title} {tmdb_hint}"
-    plex_tv_episode_pattern: str = (
-        "{show_title} - S{season:02d}E{episode:02d} - {episode_title} {tmdb_hint}{ext}"
-    )
+    @property
+    def db_url(self) -> str:
+        if self.database_url:
+            return self.database_url
+        return f"sqlite:///{self.config_dir / 'quackaloger.db'}"
 
-    # Discovery
-    audio_extensions: set = field(default_factory=lambda: set(AUDIO_EXTENSIONS))
-    image_extensions: set = field(default_factory=lambda: set(IMAGE_EXTENSIONS))
-    ignore_folders: list = field(default_factory=lambda: ["Progression Fantasy Collection Seed"])
-    follow_symlinks: bool = False
+    @property
+    def browse_root_list(self) -> list[Path]:
+        roots = [Path(p).expanduser() for p in self.browse_roots.split(os.pathsep) if p.strip()]
+        existing = [p for p in roots if p.is_dir()]
+        return existing or [Path.home()]
 
-    # Organization
-    series_pattern: str = "{author}/{series}/Book {sequence} - {title} {{{narrator}}}"
-    standalone_pattern: str = "{author}/{title} {{{narrator}}}"
-    unidentified_action: str = "quarantine"  # "quarantine" or "skip"
 
-    # File operations
-    dry_run: bool = True
-    embed_markers: bool = True
-    trash_dir: str = "trash"
-    review_dir: str = "needs-review"
-
-    # Logging
-    verbosity: str = "summary"  # "summary", "verbose", "debug"
-
-    # Audible / AI flags (CLI convenience)
-    no_audible: bool = False
-    no_ai: bool = False
-    force: bool = False
-
-
-def domain_confidence_threshold(cfg: Config, domain_id: str) -> float:
-    """Effective confidence threshold for a domain (per-domain YAML overrides global)."""
-    if cfg.domain_thresholds and domain_id in cfg.domain_thresholds:
-        return float(cfg.domain_thresholds[domain_id])
-    return float(DEFAULT_DOMAIN_CONFIDENCE.get(domain_id, cfg.confidence_threshold))
-
-
-# ---------------------------------------------------------------------------
-# Default YAML template (written on first run)
-# ---------------------------------------------------------------------------
-
-DEFAULT_CONFIG_YAML = """\
-# .quackaloger/config.yaml
-# Generated by quackaloger on first run.
-# Edit any value below. CLI flags override these for one-off runs.
-
-# --- Identification ---
-identification:
-  # Minimum confidence (0.0-1.0) to accept an Audible match.
-  # Below this, the book goes to needs-review/ instead of being organized.
-  confidence_threshold: 0.75
-
-  # Audible API settings
-  audible_catalog_url: "https://api.audible.com/1.0/catalog/products"
-  audnexus_url: "https://api.audnex.us/books"
-  audible_request_delay_seconds: 1.0
-  max_audible_candidates: 5
-
-  # AI matching. Keys can also come from OPENAI_API_KEY / ANTHROPIC_API_KEY / QUACK_* env vars.
-  llm_provider: openai   # openai | anthropic
-  openai_api_key: ""
-  openai_model: "gpt-4o-mini"
-  anthropic_api_key: ""
-  anthropic_model: ""
-  enable_ai: true
-
-  # TMDB (Plex movie/TV domains). Optional here; often set via user config or TMDB_API_KEY.
-  tmdb_api_key: ""
-
-# --- Discovery ---
-discovery:
-  # File extensions to treat as audiobook files.
-  audio_extensions:
-    - .mp3
-    - .m4b
-    - .m4a
-    - .flac
-    - .ogg
-    - .wma
-    - .aac
-    - .opus
-
-  # Extensions treated as cover art (moved alongside audio).
-  image_extensions:
-    - .jpg
-    - .jpeg
-    - .png
-    - .webp
-
-  # Folder names to skip entirely during scanning.
-  ignore_folders: []
-
-  # Follow symbolic links during scan.
-  follow_symlinks: false
-
-# --- Organization ---
-organization:
-  # Naming pattern for the output directory structure.
-  # Tokens: {author}, {series}, {sequence}, {title}, {narrator}
-  series_pattern: "{author}/{series}/Book {sequence} - {title} {{{narrator}}}"
-  standalone_pattern: "{author}/{title} {{{narrator}}}"
-
-  # What to do with unidentified/low-confidence books.
-  # "quarantine" = move to needs-review/
-  # "skip" = leave in place, do nothing
-  unidentified_action: "quarantine"
-
-# --- File Operations ---
-file_operations:
-  # Default mode. true = preview only, false = execute.
-  dry_run: true
-
-  # Embed a processing marker in audio file metadata after successful organization.
-  embed_markers: true
-
-  # Trash bin location (relative to .quackaloger/).
-  trash_dir: "trash"
-
-  # Needs-review quarantine directory (relative to .quackaloger/).
-  review_dir: "needs-review"
-
-# --- Logging ---
-logging:
-  # "summary", "verbose", or "debug"
-  verbosity: "summary"
-
-# --- Multi-domain (optional) ---
-# organize_domains lists which domains run on `quackaloger organize` (in order).
-organize_domains:
-  - audiobooks
-
-# Per-domain confidence overrides (optional). Keys: audiobooks, plex_movies, plex_tv
-domain_thresholds: {}
-
-# --- Plex (Movie / TV Series + TMDB) naming templates ---
-# Use {tmdb-…} style braces in names for deterministic Plex matching (see Plex support docs).
-plex:
-  movie_folder_pattern: "{title} ({year}) {tmdb_hint}"
-  movie_file_pattern: "{title} ({year}) {tmdb_hint}{ext}"
-  tv_show_folder_pattern: "{show_title} {tmdb_hint}"
-  tv_episode_pattern: "{show_title} - S{season:02d}E{episode:02d} - {episode_title} {tmdb_hint}{ext}"
-"""
-
-
-# ---------------------------------------------------------------------------
-# Loading helpers
-# ---------------------------------------------------------------------------
-
-def _ensure_config_file(tool_dir: str) -> str:
-    """Create default config.yaml if it doesn't exist. Returns the path."""
-    config_path = os.path.join(tool_dir, "config.yaml")
-    if not os.path.exists(config_path):
-        os.makedirs(tool_dir, exist_ok=True)
-        with open(config_path, "w", encoding="utf-8") as f:
-            f.write(DEFAULT_CONFIG_YAML)
-    return config_path
-
-
-def _load_yaml(path: str) -> dict:
-    if yaml is None:
-        return {}
-    if not os.path.exists(path):
-        return {}
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            data = yaml.safe_load(f)
-        return data if isinstance(data, dict) else {}
-    except Exception as e:
-        from quackaloger.ui import ui
-        ui.warn(f"Could not parse config file {path}: {e}")
-        ui.muted("Using built-in defaults.")
-        return {}
-
-
-def _apply_yaml(cfg: Config, data: dict):
-    """Overlay YAML values onto the Config dataclass."""
-    ident = data.get("identification", {})
-    if isinstance(ident, dict):
-        if "confidence_threshold" in ident:
-            cfg.confidence_threshold = float(ident["confidence_threshold"])
-        if "audible_catalog_url" in ident:
-            cfg.audible_catalog_url = str(ident["audible_catalog_url"])
-        if "audnexus_url" in ident:
-            cfg.audnexus_url = str(ident["audnexus_url"])
-        if "audible_request_delay_seconds" in ident:
-            cfg.audible_request_delay = float(ident["audible_request_delay_seconds"])
-        if "max_audible_candidates" in ident:
-            cfg.max_audible_candidates = int(ident["max_audible_candidates"])
-        if "openai_api_key" in ident and ident["openai_api_key"]:
-            cfg.openai_api_key = str(ident["openai_api_key"])
-        if "openai_model" in ident:
-            cfg.openai_model = str(ident["openai_model"])
-        if "enable_ai" in ident:
-            cfg.enable_ai = bool(ident["enable_ai"])
-        if "llm_provider" in ident and ident["llm_provider"]:
-            cfg.llm_provider = str(ident["llm_provider"]).lower()
-        if "anthropic_api_key" in ident and ident["anthropic_api_key"]:
-            cfg.anthropic_api_key = str(ident["anthropic_api_key"])
-        if "anthropic_model" in ident and ident["anthropic_model"]:
-            cfg.anthropic_model = str(ident["anthropic_model"])
-        if "tmdb_api_key" in ident and ident["tmdb_api_key"]:
-            cfg.tmdb_api_key = str(ident["tmdb_api_key"])
-
-    disc = data.get("discovery", {})
-    if isinstance(disc, dict):
-        if "audio_extensions" in disc and isinstance(disc["audio_extensions"], list):
-            cfg.audio_extensions = set(disc["audio_extensions"])
-        if "image_extensions" in disc and isinstance(disc["image_extensions"], list):
-            cfg.image_extensions = set(disc["image_extensions"])
-        if "ignore_folders" in disc and isinstance(disc["ignore_folders"], list):
-            cfg.ignore_folders = list(disc["ignore_folders"])
-        if "follow_symlinks" in disc:
-            cfg.follow_symlinks = bool(disc["follow_symlinks"])
-
-    org = data.get("organization", {})
-    if isinstance(org, dict):
-        if "series_pattern" in org:
-            cfg.series_pattern = str(org["series_pattern"])
-        if "standalone_pattern" in org:
-            cfg.standalone_pattern = str(org["standalone_pattern"])
-        if "unidentified_action" in org:
-            cfg.unidentified_action = str(org["unidentified_action"])
-
-    fops = data.get("file_operations", {})
-    if isinstance(fops, dict):
-        if "dry_run" in fops:
-            cfg.dry_run = bool(fops["dry_run"])
-        if "embed_markers" in fops:
-            cfg.embed_markers = bool(fops["embed_markers"])
-        if "trash_dir" in fops:
-            cfg.trash_dir = str(fops["trash_dir"])
-        if "review_dir" in fops:
-            cfg.review_dir = str(fops["review_dir"])
-
-    log = data.get("logging", {})
-    if isinstance(log, dict):
-        if "verbosity" in log:
-            cfg.verbosity = str(log["verbosity"])
-
-    if isinstance(data.get("organize_domains"), list) and data["organize_domains"]:
-        cfg.organize_domains = [str(x) for x in data["organize_domains"]]
-
-    dt = data.get("domain_thresholds", {})
-    if isinstance(dt, dict) and dt:
-        cfg.domain_thresholds = {str(k): float(v) for k, v in dt.items()}
-
-    plex = data.get("plex", {})
-    if isinstance(plex, dict):
-        if "movie_folder_pattern" in plex:
-            cfg.plex_movie_folder_pattern = str(plex["movie_folder_pattern"])
-        if "movie_file_pattern" in plex:
-            cfg.plex_movie_file_pattern = str(plex["movie_file_pattern"])
-        if "tv_show_folder_pattern" in plex:
-            cfg.plex_tv_show_folder_pattern = str(plex["tv_show_folder_pattern"])
-        if "tv_episode_pattern" in plex:
-            cfg.plex_tv_episode_pattern = str(plex["tv_episode_pattern"])
-
-
-def _apply_env(cfg: Config):
-    """Override config values from environment variables.
-
-    Precedence per variable family: QUACK_* > ABO_* > generic provider keys where applicable.
-    """
-    # OpenAI key
-    key = (
-        os.environ.get("QUACK_OPENAI_API_KEY")
-        or os.environ.get("ABO_OPENAI_API_KEY")
-        or os.environ.get("OPENAI_API_KEY")
-    )
-    if key:
-        cfg.openai_api_key = key
-
-    # Anthropic key
-    akey = os.environ.get("QUACK_ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_API_KEY")
-    if akey:
-        cfg.anthropic_api_key = akey
-
-    # TMDB (Plex)
-    tmdb = os.environ.get("QUACK_TMDB_API_KEY") or os.environ.get("TMDB_API_KEY")
-    if tmdb:
-        cfg.tmdb_api_key = tmdb
-
-    url = (
-        os.environ.get("QUACK_AUDIBLE_CATALOG_URL")
-        or os.environ.get("ABO_AUDIBLE_CATALOG_URL")
-    )
-    if url:
-        cfg.audible_catalog_url = url
-    url = (
-        os.environ.get("QUACK_AUDNEXUS_URL")
-        or os.environ.get("ABO_AUDNEXUS_URL")
-    )
-    if url:
-        cfg.audnexus_url = url
-
-
-def _apply_cli(cfg: Config, cli_args: Optional[dict]):
-    """Override config values from CLI flags (dict of argparse values)."""
-    if cli_args is None:
-        return
-    if cli_args.get("execute"):
-        cfg.dry_run = False
-    if cli_args.get("dry_run"):
-        cfg.dry_run = True
-    if cli_args.get("verbose"):
-        cfg.verbosity = "verbose"
-    if cli_args.get("debug"):
-        cfg.verbosity = "debug"
-    if cli_args.get("confidence") is not None:
-        cfg.confidence_threshold = float(cli_args["confidence"])
-    if cli_args.get("openai_key"):
-        cfg.openai_api_key = str(cli_args["openai_key"])
-    if cli_args.get("anthropic_key"):
-        cfg.anthropic_api_key = str(cli_args["anthropic_key"])
-    if cli_args.get("llm_provider"):
-        cfg.llm_provider = str(cli_args["llm_provider"]).lower()
-    if cli_args.get("domains"):
-        cfg.organize_domains = [str(d) for d in cli_args["domains"] if d]
-    if cli_args.get("no_ai"):
-        cfg.no_ai = True
-    if cli_args.get("no_audible"):
-        cfg.no_audible = True
-    if cli_args.get("force"):
-        cfg.force = True
-
-
-# ---------------------------------------------------------------------------
-# Public API
-# ---------------------------------------------------------------------------
-
-def config_exists(library_root: str, config_path: str = None) -> bool:
-    """Check whether the config file exists without creating it."""
-    if config_path:
-        return os.path.exists(config_path)
-    tool_dir = os.path.join(os.path.abspath(library_root), TOOL_DIR_NAME)
-    return os.path.exists(os.path.join(tool_dir, "config.yaml"))
-
-
-def create_default_config(library_root: str) -> str:
-    """Create the default config.yaml and return its path."""
-    tool_dir = os.path.join(os.path.abspath(library_root), TOOL_DIR_NAME)
-    return _ensure_config_file(tool_dir)
-
-
-def load_config(
-    library_root: str,
-    config_path: Optional[str] = None,
-    cli_args: Optional[dict] = None,
-    auto_create: bool = True,
-    skip_user_config: bool = False,
-) -> Config:
-    """Build the final Config by merging defaults < user YAML < library YAML < env < CLI.
-
-    If auto_create is True (default), generates config.yaml when missing.
-    If False, loads only built-in defaults + env + CLI when the file is absent.
-    """
-    from quackaloger import user_config as user_cfg_mod
-
-    cfg = Config()
-    cfg.library_root = os.path.abspath(library_root)
-    cfg.tool_dir = os.path.join(cfg.library_root, TOOL_DIR_NAME)
-
-    os.makedirs(cfg.tool_dir, exist_ok=True)
-
-    if not skip_user_config:
-        user_data = user_cfg_mod.load_user_yaml()
-        user_cfg_mod.apply_user_yaml_to_config(cfg, user_data)
-
-    if config_path:
-        yaml_path = config_path
-    elif auto_create:
-        yaml_path = _ensure_config_file(cfg.tool_dir)
-    else:
-        yaml_path = os.path.join(cfg.tool_dir, "config.yaml")
-
-    # Library YAML overlays user defaults
-    yaml_data = _load_yaml(yaml_path)
-    _apply_yaml(cfg, yaml_data)
-
-    # Environment variables
-    _apply_env(cfg)
-
-    # CLI flags
-    _apply_cli(cfg, cli_args)
-
-    # Normalize models when empty
-    if not cfg.openai_model:
-        cfg.openai_model = llm_models.DEFAULT_OPENAI_SMALL
-    if not cfg.anthropic_model:
-        cfg.anthropic_model = llm_models.DEFAULT_ANTHROPIC_HAIKU
-
-    return cfg
+@lru_cache
+def get_settings() -> Settings:
+    s = Settings()
+    s.config_dir.mkdir(parents=True, exist_ok=True)
+    return s

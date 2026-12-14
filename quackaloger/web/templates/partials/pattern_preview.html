@@ -1,0 +1,8 @@
+{% if error %}
+<div class="error-text">{{ error }}</div>
+{% else %}
+<div class="hint">Preview</div>
+<ul class="preview-paths">
+  {% for s in samples %}<li>{{ s.path }}/</li>{% endfor %}
+</ul>
+{% endif %}
