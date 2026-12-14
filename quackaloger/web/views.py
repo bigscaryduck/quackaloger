@@ -12,6 +12,7 @@ from quackaloger.core import projector
 from quackaloger.core.naming import TemplateError
 from quackaloger.core.verticals import get_vertical
 from quackaloger.models import (
+    Collection,
     EntryState,
     Event,
     Item,
@@ -68,6 +69,9 @@ class Row:
     target: str = ""
     target_error: str = ""
     issues: list[str] = field(default_factory=list)
+    group: Collection | None = None
+    #: How many rows of this group are in the current tab (set on the first row of a group).
+    group_size: int = 0
 
 
 def library_rows(session: Session, lib: Library, tab: str, q: str = "", limit: int = 60,
@@ -80,7 +84,11 @@ def library_rows(session: Session, lib: Library, tab: str, q: str = "", limit: i
         query = query.where(or_(func.lower(Item.title).like(like), func.lower(Item.creator).like(like),
                                 func.lower(Item.source_rel).like(like)))
     total = session.exec(select(func.count()).select_from(query.subquery())).one()
-    if tab == "review":
+    grouped = getattr(vertical, "groups_items", False)
+    if grouped:
+        # Series together, issues in order.
+        query = query.order_by(Item.sort_key, Item.id)
+    elif tab == "review":
         # Confident matches first (quick bulk approve), then the ones that need work.
         query = query.order_by(Item.confidence.desc(), Item.creator, Item.title)
     elif tab == "library":
@@ -88,10 +96,35 @@ def library_rows(session: Session, lib: Library, tab: str, q: str = "", limit: i
     else:
         query = query.order_by(Item.updated_at.desc())
     rows = []
-    for entry, item in session.exec(query.offset(offset).limit(limit)).all():
+    page = session.exec(query.offset(offset).limit(limit)).all()
+    groups: dict[int, Collection] = {}
+    group_counts: dict[int, int] = {}
+    if grouped:
+        ids = {item.collection_id for _, item in page if item.collection_id}
+        if ids:
+            groups = {c.id: c for c in session.exec(select(Collection).where(Collection.id.in_(ids))).all()}
+            group_counts = dict(session.exec(
+                select(Item.collection_id, func.count()).select_from(LibraryEntry)
+                .join(Item, Item.id == LibraryEntry.item_id)
+                .where(LibraryEntry.library_id == lib.id, Item.collection_id.in_(ids), *_tab_filter(tab))
+                .group_by(Item.collection_id)).all())
+    last_group = object()
+    for entry, item in page:
         meta = vertical.effective(item)
         row = Row(item=item, entry=entry, display=vertical.display(meta), meta=meta)
-        if entry.target_rel:
+        if grouped:
+            row.group = groups.get(item.collection_id)
+            if item.collection_id != last_group:
+                row.group_size = group_counts.get(item.collection_id, 1) if item.collection_id else 1
+                last_group = item.collection_id
+        if grouped and item.status not in (ItemStatus.WAITING, ItemStatus.MISSING):
+            # Shared series folders: show the file the item becomes.
+            try:
+                files = [f for f in projector.preview_placement(session, lib, item).files if f.src_rel]
+                row.target = files[0].dest_rel if files else entry.target_rel
+            except TemplateError as exc:
+                row.target_error = str(exc)
+        elif entry.target_rel:
             row.target = entry.target_rel
         elif item.status not in (ItemStatus.WAITING, ItemStatus.MISSING):
             try:
@@ -107,10 +140,11 @@ def item_issues(item: Item, meta: dict[str, Any]) -> list[str]:
     issues = []
     if item.status == ItemStatus.UNMATCHED:
         issues.append("No match found")
-    if item.status == ItemStatus.ERROR and item.error:
+    if item.status in (ItemStatus.ERROR, ItemStatus.NEW) and item.error:
         issues.append(item.error)
-    if not meta.get("authors"):
-        issues.append("No author")
+    hook = getattr(get_vertical(item.vertical), "item_issues", None)
+    if hook:
+        issues += hook(item, meta)
     if (item.detected or {}).get("incomplete"):
         issues.append("Download not finished")
     if item.status == ItemStatus.MISSING:

@@ -10,7 +10,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     QUACK_PORT=8080
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends gosu tini \
+    && apt-get install -y --no-install-recommends gosu tini libarchive-tools \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

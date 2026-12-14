@@ -6,13 +6,21 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from sqlmodel import Session, select
 
 from quackaloger.core import jobs, linker, naming, pipeline, projector
-from quackaloger.core.verticals import get_vertical
+from quackaloger.core.verticals import all_verticals, get_vertical
 from quackaloger.db import get_session
 from quackaloger.models import ApprovalMode, EntryState, Item, Library, LibraryEntry, LinkMode, Source
 from quackaloger.web import views
 from quackaloger.web.ui import is_htmx, redirect, render, toast
 
 router = APIRouter(prefix="/libraries")
+
+
+def _comicvine_ready(session: Session) -> bool:
+    import os
+
+    from quackaloger.core import prefs as prefs_mod
+
+    return bool(prefs_mod.get_all(session).get("comicvine_api_key") or os.environ.get("QUACK_COMICVINE_API_KEY"))
 
 
 def _lib(session: Session, lib_id: int) -> Library:
@@ -37,7 +45,8 @@ def _form_ctx(session: Session, lib: Library | None, vertical_id: str = "audiobo
         v = {"preset": preset.id, "link_mode": LinkMode.HARDLINK, "approval_mode": ApprovalMode.AUTO,
              "auto_threshold": 90, "source_id": sources[0].id if sources else "", **preset.defaults, **v}
     return {"lib": lib, "vertical": vertical, "presets": presets, "sources": sources, "v": v,
-            "errors": errors or {}, "sample": vertical.sample_meta(), "tokens": presets[0].tokens}
+            "errors": errors or {}, "sample": vertical.sample_meta(), "tokens": presets[0].tokens,
+            "verticals": all_verticals()}
 
 
 @router.get("/new")
@@ -54,8 +63,8 @@ def _parse_form(session: Session, form, lib: Library | None) -> tuple[dict, dict
     v = {k: (form.get(k) or "").strip() for k in
          ("name", "source_id", "new_source_path", "preset", "output_path", "link_mode", "approval_mode",
           "auto_threshold", "pattern", "on_source_removed")}
-    for flag in ("write_opf", "link_cover", "include_extras"):
-        v[flag] = form.get(flag) == "on"
+    v["vertical_options"] = vertical.parse_options(form)
+    v.update(v["vertical_options"])
 
     if not v["name"]:
         errors["name"] = "Give the library a name, like “Audiobookshelf”."
@@ -72,6 +81,8 @@ def _parse_form(session: Session, form, lib: Library | None) -> tuple[dict, dict
     err = naming.validate(v["pattern"], preset.tokens)
     if err:
         errors["pattern"] = err
+    errors.update(vertical.validate_options(v["vertical_options"], preset))
+    v.update(v["vertical_options"])
     if v["link_mode"] not in {m.value for m in LinkMode}:
         v["link_mode"] = LinkMode.HARDLINK
     if v["approval_mode"] not in {m.value for m in ApprovalMode}:
@@ -92,8 +103,8 @@ def _apply(session: Session, lib: Library, v: dict) -> None:
     lib.approval_mode = v["approval_mode"]
     lib.auto_threshold = v["auto_threshold"] / 100.0
     opts = dict(vertical.preset(v["preset"]).defaults)
-    opts.update({"pattern": v["pattern"], "write_opf": v["write_opf"], "link_cover": v["link_cover"],
-                 "include_extras": v["include_extras"], "on_source_removed": v["on_source_removed"] or "keep"})
+    opts.update(v["vertical_options"])
+    opts.update({"pattern": v["pattern"], "on_source_removed": v["on_source_removed"] or "keep"})
     lib.options = opts
 
 
@@ -146,7 +157,8 @@ def view_library(request: Request, lib_id: int, tab: str = "", q: str = "", page
            "q": q, "page": page, "pages": max(1, -(-total // per_page)),
            "source": session.get(Source, lib.source_id), "vertical": get_vertical(lib.vertical),
            "preset": get_vertical(lib.vertical).preset(lib.preset),
-           "jobs": views.active_jobs(session), "nav_active": lib.id, "page_name": "library"}
+           "jobs": views.active_jobs(session), "nav_active": lib.id, "page_name": "library",
+           "comicvine_ready": _comicvine_ready(session)}
     if is_htmx(request) and request.headers.get("HX-Target") == "item-list":
         return render(request, "partials/library_list.html", ctx)
     return render(request, "library.html", ctx, session)
@@ -222,6 +234,12 @@ async def bulk(request: Request, lib_id: int, session: Session = Depends(get_ses
     if form.get("all_in_tab") == "1":
         rows, _ = views.library_rows(session, lib, form.get("tab", "review"), form.get("q", ""), limit=5000)
         ids = [r.item.id for r in rows]
+    series = form.get("series_approve") or form.get("series_ignore")
+    if series and str(series).isdigit():
+        # A whole series from its group header: every item of it in this tab.
+        action = "approve" if form.get("series_approve") else "ignore"
+        rows, _ = views.library_rows(session, lib, form.get("tab", "review"), "", limit=5000)
+        ids = [r.item.id for r in rows if r.item.collection_id == int(series)]
     state = {"approve": EntryState.APPROVED, "ignore": EntryState.IGNORED, "pending": EntryState.PENDING}.get(action)
     if not state or not ids:
         return redirect(f"/libraries/{lib.id}", "Select at least one item first.", "warn")

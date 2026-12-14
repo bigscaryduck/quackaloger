@@ -4,7 +4,7 @@
 <div class="page-head"><div><h1>Settings</h1><div class="sub">Apply to every library. Per-library options live in each library's settings.</div></div></div>
 <form method="post" action="/settings">
   <section class="form-section">
-    <div class="lead"><h2>Matching</h2><p>Where book details come from and how picky automatic matching is.</p></div>
+    <div class="lead"><h2>Matching</h2><p>Where audiobook details come from and how picky automatic matching is.</p></div>
     <div>
       <div class="field" style="max-width:360px"><label for="audible_region">Audible region</label>
         <select id="audible_region" name="audible_region">{% for k, label in regions %}<option value="{{ k }}" {{ 'selected' if prefs.audible_region == k }}>{{ label }}</option>{% endfor %}</select>
@@ -12,9 +12,23 @@
       <label class="check"><input type="checkbox" name="use_audnexus" {{ 'checked' if prefs.use_audnexus }}><span>Use Audnexus as a fallback for ASIN lookups</span></label>
       <div class="field" style="max-width:360px"><label for="min_match_score">Lowest score that still counts as a match (%)</label>
         <input type="number" id="min_match_score" name="min_match_score" min="10" max="100" value="{{ (prefs.min_match_score * 100) | int }}">
-        <div class="hint">Below this, a book is shown as "Not matched" and uses its file tags. Libraries have their own, higher bar for adding automatically.</div></div>
+        <div class="hint">Below this, an item is shown as "Not matched" and uses its file tags or name. Libraries have their own, higher bar for adding automatically.</div></div>
       <div class="field" style="max-width:360px"><label for="request_delay">Pause between lookups (seconds)</label>
         <input type="number" step="0.1" id="request_delay" name="request_delay" min="0" max="10" value="{{ prefs.request_delay }}"></div>
+    </div>
+  </section>
+  <section class="form-section">
+    <div class="lead"><h2>Comics</h2><p>ComicVine is where comic details come from. It allows about 200 lookups per hour, so Quackaloger matches a whole series with a few requests and caches everything.</p></div>
+    <div>
+      <div class="field" style="max-width:460px"><label for="comicvine_api_key">ComicVine API key</label>
+        <input type="password" id="comicvine_api_key" name="comicvine_api_key" autocomplete="off" class="mono"
+               placeholder="{{ 'Saved. Type a new key to replace it.' if cv_key_set else ('Set by QUACK_COMICVINE_API_KEY' if cv_key_env else 'Paste your key') }}">
+        <div class="hint">Free from <a class="link" href="https://comicvine.gamespot.com/api/" target="_blank" rel="noopener">comicvine.gamespot.com/api</a> after signing in.</div></div>
+      {% if cv_key_set %}<label class="check"><input type="checkbox" name="clear_comicvine_api_key"><span>Remove the saved key</span></label>{% endif %}
+      {% if cv_budget %}
+      <div class="hint">Used this hour:
+        {% for b in cv_budget %}{{ b.resource }} {{ b.used }} of {{ b.limit }}{{ ', ' if not loop.last }}{% endfor %}</div>
+      {% endif %}
     </div>
   </section>
   <section class="form-section">
@@ -22,7 +36,7 @@
     <div>
       <div class="field" style="max-width:360px"><label for="settle_seconds">Wait until files stop changing for (seconds)</label>
         <input type="number" id="settle_seconds" name="settle_seconds" min="0" max="3600" value="{{ prefs.settle_seconds }}">
-        <div class="hint">Stops half-downloaded books from being matched. Folders with .part or .!qB files always wait.</div></div>
+        <div class="hint">Stops half-downloaded files from being matched. Folders with .part or .!qB files always wait.</div></div>
       <div class="field" style="max-width:360px"><label for="watch_debounce_seconds">Group file changes for (seconds)</label>
         <input type="number" id="watch_debounce_seconds" name="watch_debounce_seconds" min="2" max="600" value="{{ prefs.watch_debounce_seconds }}"></div>
     </div>

@@ -1,0 +1,25 @@
+<div class="field">
+  <label for="file_pattern">File name pattern</label>
+  <input type="text" class="mono" id="file_pattern" name="file_pattern" value="{{ v.file_pattern }}" oninput="this.dataset.touched=1"
+         hx-post="/ui/pattern-preview" hx-trigger="input changed delay:300ms, change, load" hx-target="#pattern-preview" hx-include="#library-form">
+  {% if errors.file_pattern %}<div class="error-text">{{ errors.file_pattern }}</div>{% endif %}
+  <div class="hint">The extension is added for you. <code>{issue:03}</code> gives 001, 1.5 becomes 001.5.</div>
+  <div id="pattern-preview" style="margin-top:10px"></div>
+</div>
+<div class="field">
+  <label>Metadata inside the comic files</label>
+  <div class="choices">
+    <label class="choice"><input type="radio" name="metadata_mode" value="when_needed" {{ 'checked' if v.metadata_mode in (none, '', 'when_needed') }}>
+      <span class="ttl">Tag when needed <span class="chip chip-ok">Recommended</span></span>
+      <span class="desc">Hard link files whose own ComicInfo.xml already agrees with the match. Only files with missing or wrong tags get a tagged copy, which uses disk space.</span></label>
+    <label class="choice"><input type="radio" name="metadata_mode" value="link" {{ 'checked' if v.metadata_mode == 'link' }}>
+      <span class="ttl">Link only</span>
+      <span class="desc">No extra space ever. The app relies on folder and file names, series.json and whatever tags the files already have.</span></label>
+    <label class="choice"><input type="radio" name="metadata_mode" value="always" {{ 'checked' if v.metadata_mode == 'always' }}>
+      <span class="ttl">Always tag</span>
+      <span class="desc">Every comic becomes a tagged CBZ copy (CBR and CB7 are converted). Costs the full size of the collection again.</span></label>
+  </div>
+  <div class="hint">Your downloads are never changed in any mode. Tagged copies are new files in the library folder.</div>
+</div>
+<label class="check"><input type="checkbox" name="write_series_json" {{ 'checked' if v.write_series_json }}>
+  <span>Write a series.json in each series folder<div class="hint">The Mylar format Komga reads for publisher, summary, status and issue count. Only for series matched on ComicVine.</div></span></label>

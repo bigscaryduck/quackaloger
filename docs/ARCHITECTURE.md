@@ -18,9 +18,13 @@ quackaloger/
     pipeline.py        scan -> identify -> decide -> sync
     jobs.py            single worker job queue persisted in the Job table
     background.py      folder watchers + 1 minute scheduler tick
+    cache.py           ProviderCache: cached API answers with a max age
+    ratelimit.py       per provider request budgets (hourly cap + min interval)
     prefs.py, events.py
   verticals/
     audiobooks/        scanner, tags, providers, scoring, OPF, presets
+    comics/            filename parser, archive reader (CBZ/CBR/CB7/PDF), ComicInfo,
+                       ComicVine provider, series-first matching, series.json, presets
   web/
     app.py, ui.py, views.py, routes/, templates/, static/
 ```
@@ -28,13 +32,13 @@ quackaloger/
 ## Data model
 
 ```
-Source 1---* Item 1---* ItemFile
-               |  1---* Candidate
-               |
+Source 1---* Collection 1---* Item 1---* ItemFile
+                                 |  1---* Candidate
+                                 |
 Library *---1 Source
 Library 1---* LibraryEntry *---1 Item
 Library 1---* LinkRecord   *---1 Item
-Job, Event, Preference
+Job, Event, Preference, ProviderCache
 ```
 
 - **Source**: a downloads folder. Watched and scanned once, no matter how many libraries
@@ -43,13 +47,25 @@ Job, Event, Preference
   `detected` (from files), `matched` (from the catalog) and `overrides` (user edits) are
   JSON so each vertical owns its own fields. Effective metadata is
   `detected < matched < overrides`.
+- **Collection**: a group of items that belong together, such as a comic series (later a
+  TV show). Verticals that group items return a `CollectionSpec` from `collection_for`;
+  the pipeline upserts it and removes empty ones. Items also carry a `sort_key` so grouped
+  lists come out in reading order.
 - **Library**: an output folder plus rules: preset, folder pattern, link mode, approval mode
   and threshold, and vertical specific `options` (JSON).
 - **LibraryEntry**: the per library decision for an item: `pending`, `approved` or
   `ignored`, and its sync state. This is what lets one library auto add while another waits
   for approval.
 - **LinkRecord**: every file Quackaloger created in a library. Sync is a diff against these
-  records, so it never deletes or overwrites a file it did not create.
+  records, so it never deletes or overwrites a file it did not create. Kinds are `link`
+  (hard link, symlink or copy of a source file), `generated` (small files written from
+  bytes, such as `metadata.opf`) and `built` (a new file made from a source by a builder,
+  such as a CBZ with a fresh ComicInfo.xml; rebuilt when its `build_key` changes). A
+  `shared` record is one file used by several items in the same folder (comics'
+  `series.json`); when its owner leaves, the record passes to another item instead of
+  the file being deleted.
+- **ProviderCache**: cached catalog answers keyed by provider and query, so a series of 50
+  issues costs one search, not 50.
 
 ## Pipeline
 
@@ -75,7 +91,13 @@ resync only the affected entries.
    - `scan(root)`: walk a folder and return `ScannedItem`s with `detected` metadata.
    - `identify / search / lookup`: return `MatchCandidate`s with a score and reasons.
    - `effective`, `display`: merge metadata and give list strings.
-   - `plan_placement(...)`: return the relative paths for media, extras and generated files.
+   - `plan_placement(...)`: return the relative paths for media, extras, generated and
+     built files. Set `exclusive_folder=False` when several items share one folder.
+   - Optional hooks: `collection_for` (grouping), `groups_items`, `sort_key` via
+     `display`, `item_issues`, `extract_cover`, `sample_metas` (pattern preview),
+     `options_template` + `parse_options` + `validate_options` (library form section)
+     and a `ui` dict of wording and search fields. Raise `RetryLater` from `identify`
+     when a provider is busy; the item stays new and is retried on the next tick.
 2. `register()` it and import it in `quackaloger/verticals/__init__.py`.
 3. No new tables are needed. Library forms, review queues, linking, jobs and history work
    unchanged. Add templates only for vertical specific bits, if any.
@@ -86,5 +108,11 @@ resync only the affected entries.
 - The preflight test links an existing file into a temporary folder inside the output and
   removes it, and reports EXDEV (separate filesystems) with the Unraid fix.
 - Removal only touches paths recorded in LinkRecord and inside the library's output root.
-- A file already in the output that Quackaloger did not create blocks that book and is
+- A file already in the output that Quackaloger did not create blocks that item and is
   shown as a problem instead of being overwritten.
+- Built files are written to a `.quack-build-*` temp file and renamed into place. The
+  source is only read.
+- If another app replaces a recorded hard link with its own copy (Book Orbit and some
+  taggers rewrite CBZ files via temp file + rename), sync reports it as "Changed by
+  another app" instead of touching it. The item page offers Relink, which removes that
+  copy and links the download again.

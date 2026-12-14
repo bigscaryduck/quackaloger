@@ -1,5 +1,5 @@
 {% from "_macros.html" import conf %}
-<div id="item-list" data-live>
+<div id="item-list" data-live class="v-{{ vertical.id }}">
 <form method="post" action="/libraries/{{ lib.id }}/bulk" id="bulk-form">
   <input type="hidden" name="tab" value="{{ tab }}">
   <input type="hidden" name="q" value="{{ q }}">
@@ -23,13 +23,29 @@
       <span></span>
     </div>
     {% for r in rows %}
+    {% if r.group_size %}
+    <div class="group-row">
+      <div class="group-title">
+        <b>{{ r.group.title if r.group else 'No series yet' }}</b>
+        <span class="faint small">{{ r.group_size }} {{ vertical.ui.unit }}{{ '' if r.group_size == 1 else 's' }} here</span>
+        {% if r.group and r.group.data.cv_volume_id %}<span class="chip">{{ r.group.data.publisher or 'ComicVine' }}</span>
+        {% elif r.group %}<span class="chip chip-warn">Series not matched</span>{% endif %}
+      </div>
+      {% if r.group and tab in ('review', 'ignored') %}
+      <button class="btn btn-ok btn-sm" name="series_approve" value="{{ r.group.id }}" title="Add every {{ vertical.ui.unit }} of this series in this tab">{% include "icons/check.svg" %}Add series</button>
+      {% endif %}
+      {% if r.group and tab == 'review' %}
+      <button class="btn btn-ghost btn-sm" name="series_ignore" value="{{ r.group.id }}" title="Ignore every {{ vertical.ui.unit }} of this series in this tab">{% include "icons/eye-off.svg" %}Ignore series</button>
+      {% endif %}
+    </div>
+    {% endif %}
     <div class="item-row" id="row-{{ r.item.id }}">
       <input type="checkbox" name="item_ids" value="{{ r.item.id }}" aria-label="Select {{ r.display.title }}">
       <a href="/items/{{ r.item.id }}?lib={{ lib.id }}&back=/libraries/{{ lib.id }}?tab={{ tab }}"><img class="cover" src="/items/{{ r.item.id }}/cover" alt="" loading="lazy"></a>
       <div style="min-width:0">
         <a class="t-title" href="/items/{{ r.item.id }}?lib={{ lib.id }}&back=/libraries/{{ lib.id }}?tab={{ tab }}" title="{{ r.display.title }}">{{ r.display.title }}</a>
         <div class="t-sub">
-          {% if r.display.series_line %}<span class="t-series">{{ r.display.series_line }}</span> · {% endif %}{{ r.display.creator }}{% if r.display.people_line %} · <span class="faint">read by {{ r.display.people_line }}</span>{% endif %}
+          {% if vertical.groups_items %}{% if r.display.subtitle_line %}{{ r.display.subtitle_line }} · {% endif %}{% elif r.display.series_line %}<span class="t-series">{{ r.display.series_line }}</span> · {% endif %}{{ r.display.creator }}{% if r.display.people_line %} · <span class="faint">{{ vertical.ui.people_prefix }} {{ r.display.people_line }}</span>{% endif %}
         </div>
         {% if r.issues or r.entry.sync_error %}
         <div class="issues">
@@ -41,10 +57,10 @@
       <div class="col-conf">
         {% if r.item.status in ('matched', 'confirmed') %}
           {{ conf(r.item.confidence, 'Confirmed' if r.item.status == 'confirmed' else None) }}
-          <div class="faint small">{{ 'by you' if r.item.status == 'confirmed' else r.item.match_provider | capitalize }}</div>
+          <div class="faint small">{{ 'by you' if r.item.status == 'confirmed' else r.item.match_provider | provider }}</div>
         {% elif r.item.status == 'unmatched' %}
           <span class="chip chip-warn">Not matched</span>
-          <div class="faint small">using file tags</div>
+          <div class="faint small">using {{ 'the file name' if vertical.groups_items else 'file tags' }}</div>
         {% elif r.item.status in ('waiting', 'new') %}
           <span class="chip">{% include "icons/clock.svg" %}{{ 'Downloading' if r.item.status == 'waiting' else 'Queued' }}</span>
         {% elif r.item.status == 'missing' %}<span class="chip chip-danger">Source removed</span>
@@ -88,13 +104,13 @@
       <h3>All caught up</h3><p>Nothing is waiting for review in {{ lib.name }}. New downloads show up here when they need you.</p>
     {% elif tab == 'library' %}
       <h3>The library is empty so far</h3>
-      <p>{% if counts.review %}{{ counts.review }} {{ vertical.item_noun_plural }} are waiting in <a class="link" href="?tab=review">To review</a>.{% else %}Once books are approved they are linked into <span class="mono">{{ lib.output_path }}</span>.{% endif %}</p>
+      <p>{% if counts.review %}{{ counts.review }} {{ vertical.item_noun_plural }} are waiting in <a class="link" href="?tab=review">To review</a>.{% else %}Once {{ vertical.item_noun_plural }} are approved they are linked into <span class="mono">{{ lib.output_path }}</span>.{% endif %}</p>
     {% elif tab == 'problems' %}
-      <h3>No problems</h3><p>Every approved book is linked and every source file is where it should be.</p>
+      <h3>No problems</h3><p>Every approved {{ vertical.item_noun }} is linked and every source file is where it should be.</p>
     {% elif tab == 'downloading' %}
-      <h3>Nothing downloading</h3><p>Books show up here while their files are still changing, then move to review.</p>
+      <h3>Nothing downloading</h3><p>{{ vertical.item_noun_plural | capitalize }} show up here while their files are still changing or waiting for a lookup, then move to review.</p>
     {% else %}
-      <h3>Nothing ignored</h3><p>Ignored books stay out of this library but can be brought back any time.</p>
+      <h3>Nothing ignored</h3><p>Ignored {{ vertical.item_noun_plural }} stay out of this library but can be brought back any time.</p>
     {% endif %}
   </div>
   {% endif %}

@@ -45,6 +45,53 @@ def _placements(session: Session, item: Item) -> list[dict]:
     return out
 
 
+def _comicvine_ready(prefs: dict) -> bool:
+    import os
+
+    return bool(prefs.get("comicvine_api_key") or os.environ.get("QUACK_COMICVINE_API_KEY"))
+
+
+def _search_fields(vertical, meta: dict) -> list[tuple[str, str, str]]:
+    """(name, placeholder, default value) for the item page's search form."""
+    defaults = {"title": meta.get("title", ""), "author": ", ".join((meta.get("authors") or [])[:1]),
+                "issue": meta.get("issue", ""), "year": str(meta.get("start_year") or "")}
+    if vertical.id == "comics":
+        defaults["title"] = meta.get("series", "")
+    out = []
+    for part in vertical.ui.get("search_fields", "title:Title").split(","):
+        name, _, label = part.partition(":")
+        out.append((name, label, defaults.get(name, "")))
+    return out
+
+
+def _siblings(session: Session, item: Item) -> list[Item]:
+    """Other items in the same group (the rest of a comic series)."""
+    if not item.collection_id:
+        return []
+    return list(session.exec(select(Item).where(Item.collection_id == item.collection_id, Item.id != item.id)
+                             .order_by(Item.sort_key)).all())
+
+
+def _apply_to_siblings(session: Session, item: Item, prefs: dict, sibling_ids: list[int]) -> int:
+    """After the user fixed the series of one issue, move the rest of its old group too."""
+    vertical = get_vertical(item.vertical)
+    volume = (item.matched or {}).get("cv_volume_id")
+    if not volume or not hasattr(vertical, "lookup"):
+        return 0
+    n = 0
+    for sib in filter(None, (session.get(Item, i) for i in sibling_ids)):
+        cand = vertical.lookup(f"4050-{volume}", sib, prefs)
+        if not cand:
+            continue
+        data = dict(cand.data)
+        if cand.cover_url:
+            data["cover_url"] = cand.cover_url
+        pipeline.apply_match(session, sib, cand.provider, cand.external_id, data, cand.score, by_user=True)
+        sib.overrides = {}
+        n += 1
+    return n
+
+
 def _ctx(session: Session, item: Item, **extra) -> dict:
     vertical = get_vertical(item.vertical)
     meta = vertical.effective(item)
@@ -59,7 +106,9 @@ def _ctx(session: Session, item: Item, **extra) -> dict:
                    for f in fields],
         "placements": _placements(session, item), "issues": views.item_issues(item, meta),
         "summarize": vertical.candidate_summary, "events": views.recent_events(session, 8, item_id=item.id),
-        "search_defaults": {"title": meta.get("title", ""), "author": ", ".join((meta.get("authors") or [])[:1])},
+        "search_fields": _search_fields(vertical, meta),
+        "comicvine_ready": _comicvine_ready(prefs_mod.get_all(session)),
+        "siblings": _siblings(session, item),
         **extra,
     }
 
@@ -97,7 +146,7 @@ def revert(request: Request, item_id: int, session: Session = Depends(get_sessio
     item = _item(session, item_id)
     item.overrides = {}
     item.status = "matched" if item.match_id else "unmatched"
-    pipeline.refresh_display(item)
+    pipeline.update_item(session, item)
     session.add(item)
     session.commit()
     pipeline.resync_item(session, item)
@@ -109,16 +158,24 @@ async def search(request: Request, item_id: int, session: Session = Depends(get_
     item = _item(session, item_id)
     vertical = get_vertical(item.vertical)
     form = await request.form()
-    query = {k: (form.get(k) or "").strip() for k in ("title", "author", "keywords")}
+    query = {k: (form.get(k) or "").strip() for k in ("title", "author", "keywords", "issue", "year")}
     prefs = prefs_mod.get_all(session)
-    results = vertical.search(query, item, prefs)
+    try:
+        results = vertical.search(query, item, prefs)
+    except Exception as exc:  # rate limit or a bad key: show it in place of results
+        from fastapi.responses import HTMLResponse
+        from markupsafe import escape
+
+        return HTMLResponse(f'<div class="empty"><h3>Search failed</h3><p>{escape(str(exc))}</p></div>')
     # Store results as candidates so "Use this" works by id.
     pipeline._store_candidates(session, item, results)
     session.commit()
     cands = session.exec(select(Candidate).where(Candidate.item_id == item.id).order_by(Candidate.score.desc())).all()
     return render(request, "partials/candidates.html", {"item": item, "candidates": cands,
                                                          "summarize": vertical.candidate_summary,
-                                                         "searched": True, "meta": vertical.effective(item)})
+                                                         "searched": True, "meta": vertical.effective(item),
+                                                         "vertical": vertical, "siblings": _siblings(session, item),
+                                                         "comicvine_ready": _comicvine_ready(prefs)})
 
 
 @router.post("/{item_id}/asin")
@@ -128,18 +185,49 @@ async def use_id(request: Request, item_id: int, session: Session = Depends(get_
     form = await request.form()
     ext_id = (form.get("external_id") or "").strip()
     if not ext_id:
-        return redirect(f"/items/{item.id}", "Type an ASIN first.", "warn")
-    cand = vertical.lookup(ext_id, item, prefs_mod.get_all(session))
+        return redirect(f"/items/{item.id}", vertical.ui["id_missing"], "warn")
+    prefs = prefs_mod.get_all(session)
+    try:
+        cand = vertical.lookup(ext_id, item, prefs)
+    except Exception as exc:  # rate limit, bad key: say so instead of a 500
+        return redirect(f"/items/{item.id}", str(exc), "error")
     if not cand:
-        return redirect(f"/items/{item.id}", f"Couldn't find {ext_id}. Check the ASIN and region in Settings.", "error")
-    data = dict(cand.data)
-    if cand.cover_url:
-        data["cover_url"] = cand.cover_url
-    pipeline.apply_match(session, item, cand.provider, cand.external_id, data, cand.score, by_user=True)
+        return redirect(f"/items/{item.id}", vertical.ui["id_not_found"].format(id=ext_id), "error")
+    msg = _use(session, item, cand.provider, cand.external_id,
+               {**cand.data, **({"cover_url": cand.cover_url} if cand.cover_url else {})}, cand.score,
+               approve=form.get("approve") == "1", whole_series=form.get("whole_series") == "1", prefs=prefs)
+    return redirect(_back(request, item), msg)
+
+
+def _use(session: Session, item: Item, provider: str, external_id: str, data: dict, score: float, *,
+         approve: bool, whole_series: bool, prefs: dict) -> str:
+    """Apply a match the user picked; optionally move the rest of the series with it."""
+    old_volume = (item.matched or {}).get("cv_volume_id")
+    new_volume = data.get("cv_volume_id")
+    # Only when the series actually changes: same series means the siblings are already right.
+    whole_series = whole_series and bool(new_volume) and new_volume != old_volume
+    old_siblings = [s.id for s in _siblings(session, item)] if whole_series else []
+    pipeline.apply_match(session, item, provider, external_id, data, score, by_user=True)
     item.overrides = {}
     session.commit()
-    pipeline.decide(session, item, EntryState.APPROVED) if form.get("approve") == "1" else pipeline.resync_item(session, item)
-    return redirect(_back(request, item), f"Matched to “{item.title}”.")
+    moved = 0
+    if whole_series:
+        try:
+            moved = _apply_to_siblings(session, item, prefs, old_siblings)
+        except Exception as exc:
+            session.commit()
+            return f"Matched to “{item.title}”, but the rest of the series wasn't moved: {exc}"
+        session.commit()
+    targets = [item] + _siblings(session, item) if moved else [item]
+    for it in targets:
+        if approve:
+            pipeline.decide(session, it, EntryState.APPROVED)
+        else:
+            pipeline.ensure_entries(session, it)
+            session.commit()
+            pipeline.resync_item(session, it)
+    msg = f"Matched to “{item.title}”" + (f" and moved {moved} more from the same series" if moved else "")
+    return msg + (" and added to every library." if approve else ".")
 
 
 @router.post("/{item_id}/use/{cand_id}")
@@ -149,17 +237,9 @@ async def use_candidate(request: Request, item_id: int, cand_id: int, session: S
     if not cand or cand.item_id != item.id:
         raise HTTPException(404)
     form = await request.form()
-    pipeline.apply_match(session, item, cand.provider, cand.external_id, cand.data, cand.score, by_user=True)
-    item.overrides = {}
-    session.commit()
-    if form.get("approve") == "1":
-        pipeline.decide(session, item, EntryState.APPROVED)
-        msg = f"Matched and added “{item.title}” to every library."
-    else:
-        pipeline.ensure_entries(session, item)
-        session.commit()
-        pipeline.resync_item(session, item)
-        msg = f"Matched to “{item.title}”."
+    msg = _use(session, item, cand.provider, cand.external_id, cand.data, cand.score,
+               approve=form.get("approve") == "1", whole_series=form.get("whole_series") == "1",
+               prefs=prefs_mod.get_all(session))
     return redirect(_back(request, item), msg)
 
 
@@ -177,6 +257,23 @@ async def decide(request: Request, item_id: int, session: Session = Depends(get_
     msg = {EntryState.APPROVED: f"Added to {where}.", EntryState.IGNORED: f"Ignored in {where}.",
            EntryState.PENDING: f"Back to review in {where}."}[state]
     return redirect(_back(request, item), msg)
+
+
+@router.post("/{item_id}/relink")
+async def relink(request: Request, item_id: int, session: Session = Depends(get_session)):
+    """Put hard links back where another app replaced them with its own copy."""
+    item = _item(session, item_id)
+    form = await request.form()
+    lib = session.get(Library, int(form.get("library_id") or 0))
+    entry = session.exec(select(LibraryEntry).where(LibraryEntry.library_id == (lib.id if lib else 0),
+                                                     LibraryEntry.item_id == item.id)).first()
+    if not lib or not entry:
+        raise HTTPException(404)
+    res = projector.relink_entry(session, lib, entry, item)
+    session.commit()
+    if res.errors:
+        return redirect(_back(request, item), f"Still a problem: {res.errors[0]}", "error")
+    return redirect(_back(request, item), f"Linked again in {lib.name}. The other app's copy was replaced.")
 
 
 @router.post("/{item_id}/reidentify")
@@ -218,20 +315,12 @@ def _embedded_cover(session: Session, item: Item, source: Source) -> Path | None
         return target if target.stat().st_size else None
     if not (item.detected or {}).get("has_embedded_cover"):
         return None
-    first = session.exec(select(ItemFile).where(ItemFile.item_id == item.id, ItemFile.role == "media")
-                         .order_by(ItemFile.position)).first()
+    hook = getattr(get_vertical(item.vertical), "extract_cover", None)
     data = b""
-    if first:
+    if hook:
+        files = session.exec(select(ItemFile).where(ItemFile.item_id == item.id).order_by(ItemFile.position)).all()
         try:
-            import mutagen
-
-            f = mutagen.File(str(Path(source.path) / first.rel_path))
-            tags = getattr(f, "tags", None) or {}
-            if hasattr(tags, "getall"):
-                pics = tags.getall("APIC")
-                data = pics[0].data if pics else b""
-            elif "covr" in tags:
-                data = bytes(tags["covr"][0])
+            data = hook(source.path, item, files) or b""
         except Exception:
             data = b""
     cache_dir.mkdir(parents=True, exist_ok=True)

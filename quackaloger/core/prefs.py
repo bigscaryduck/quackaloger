@@ -17,6 +17,8 @@ DEFAULTS: dict[str, Any] = {
     #: Minimum score for an automatic match to be kept at all.
     "min_match_score": 0.5,
     "watch_debounce_seconds": 20,
+    #: ComicVine API key (comics). QUACK_COMICVINE_API_KEY works too.
+    "comicvine_api_key": "",
 }
 
 

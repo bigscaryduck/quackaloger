@@ -7,7 +7,12 @@
     {% if lib %}<div class="crumbs"><a href="/libraries/{{ lib.id }}">{% include "icons/back.svg" %}{{ lib.name }}</a></div>{% endif %}
     <h1>{{ "Library settings" if lib else "New library" }}</h1>
     <div class="sub">{{ "Changes re-sync the library folder. Your downloads are never touched." if lib else
-      "A library is one organized folder for one app. Make one for Audiobookshelf and another for Book Orbit from the same downloads." }}</div>
+      "A library is one organized folder for one app. Make one per app from the same downloads, for example Komga and Book Orbit." }}</div>
+    {% if not lib and verticals | length > 1 %}
+    <nav class="vertical-switch" aria-label="Kind of media">
+      {% for vt in verticals %}<a href="/libraries/new?vertical={{ vt.id }}" class="{{ 'active' if vt.id == vertical.id }}">{{ vt.label }}</a>{% endfor %}
+    </nav>
+    {% endif %}
   </div>
 </div>
 
@@ -38,7 +43,7 @@
         {% endif %}
         <div class="field">
           <label for="new_source_path">{{ "Or add a new download folder" if sources else "Download folder" }}</label>
-          {{ folder_field('new_source_path', v.new_source_path, '/data/downloads/audiobooks', preflight_attrs) }}
+          {{ folder_field('new_source_path', v.new_source_path, vertical.ui.source_placeholder, preflight_attrs) }}
           {% if errors.source %}<div class="error-text">{{ errors.source }}</div>{% endif %}
         </div>
       {% endif %}
@@ -52,8 +57,8 @@
         {% for p in presets %}
         <label class="choice">
           <input type="radio" name="preset" value="{{ p.id }}" {{ 'checked' if v.preset == p.id }}
-                 onchange="var f=document.getElementById('pattern'); if(f && (!f.dataset.touched)) { f.value=this.dataset.pattern; f.dispatchEvent(new Event('change',{bubbles:true})); } var n=document.getElementById('name'); if(n && !n.dataset.touched) n.value=this.dataset.label;"
-                 data-pattern="{{ p.defaults.pattern }}" data-label="{{ p.label if p.id != 'custom' else '' }}">
+                 onchange="var f=document.getElementById('pattern'); if(f && (!f.dataset.touched)) { f.value=this.dataset.pattern; f.dispatchEvent(new Event('change',{bubbles:true})); } var n=document.getElementById('name'); if(n && !n.dataset.touched) n.value=this.dataset.label; var sj=document.querySelector('[name=write_series_json]'); if(sj) sj.checked=this.dataset.seriesjson=='1';"
+                 data-pattern="{{ p.defaults.pattern }}" data-label="{{ p.label if p.id != 'custom' else '' }}" data-seriesjson="{{ 1 if p.defaults.write_series_json else 0 }}">
           <span class="ttl"><span class="preset-dot preset-{{ p.id }}"></span>{{ p.label }}</span>
           <span class="desc">{{ p.description }}</span>
           <div class="tag">{{ p.tagline }}</div>
@@ -62,7 +67,7 @@
       </div>
       <div class="field" style="margin-top:18px; max-width: 420px">
         <label for="name">Library name</label>
-        <input type="text" id="name" name="name" value="{{ v.name or (presets | selectattr('id', 'equalto', v.preset) | map(attribute='label') | first if v.preset != 'custom' else '') }}" oninput="this.dataset.touched=1" placeholder="Audiobookshelf">
+        <input type="text" id="name" name="name" value="{{ v.name or (presets | selectattr('id', 'equalto', v.preset) | map(attribute='label') | first if v.preset != 'custom' else '') }}" oninput="this.dataset.touched=1" placeholder="{{ vertical.ui.name_placeholder }}">
         {% if errors.name %}<div class="error-text">{{ errors.name }}</div>{% endif %}
       </div>
     </div>
@@ -70,11 +75,11 @@
 
   <section class="form-section">
     <div class="lead"><h2><span class="step">3</span>Output</h2>
-      <p>Where the organized library is built. Point {{ "Audiobookshelf" if v.preset == "audiobookshelf" else "Book Orbit" if v.preset == "bookorbit" else "your app" }} at this folder.</p></div>
+      <p>Where the organized library is built. Point {{ (presets | selectattr('id', 'equalto', v.preset) | map(attribute='label') | first) if v.preset != 'custom' else 'your app' }} at this folder.</p></div>
     <div>
       <div class="field">
         <label for="output_path">Library folder</label>
-        {{ folder_field('output_path', v.output_path, '/data/media/audiobooks_abs', preflight_attrs) }}
+        {{ folder_field('output_path', v.output_path, vertical.ui.output_placeholder, preflight_attrs) }}
         {% if errors.output_path %}<div class="error-text">{{ errors.output_path }}</div>{% endif %}
         <div class="hint">Must be in the same Unraid share as the downloads for hard links to work. The folder is created if it doesn't exist.</div>
       </div>
@@ -89,7 +94,7 @@
             <span class="desc">No extra space, works across shares, but breaks if the download is removed, and your app must see the same paths.</span></label>
           <label class="choice"><input type="radio" name="link_mode" value="copy" {{ 'checked' if v.link_mode == 'copy' }} {{ preflight_attrs | safe }}>
             <span class="ttl">Copy</span>
-            <span class="desc">Every book takes its full size again. Only if links can't work.</span></label>
+            <span class="desc">Every {{ vertical.ui.unit }} takes its full size again. Only if links can't work.</span></label>
         </div>
       </div>
       <div id="preflight" {{ preflight_attrs | safe }}></div>
@@ -97,22 +102,17 @@
   </section>
 
   <section class="form-section">
-    <div class="lead"><h2><span class="step">4</span>Folder layout</h2><p>How each book's folder is named. The preview uses books from your downloads once they're scanned.</p></div>
+    <div class="lead"><h2><span class="step">4</span>Folder layout</h2><p>How each {{ vertical.ui.unit }} is named. The preview uses {{ vertical.item_noun_plural }} from your downloads once they're scanned.</p></div>
     <div>
       <div class="field">
         <label for="pattern">Folder pattern</label>
         <input type="text" class="mono" id="pattern" name="pattern" value="{{ v.pattern }}" oninput="this.dataset.touched=1" {{ preview_attrs | safe }}>
         {% if errors.pattern %}<div class="error-text">{{ errors.pattern }}</div>{% endif %}
         <div class="tokens">{% for t in tokens %}<code>{{ '{' ~ t ~ '}' }}</code>{% endfor %}</div>
-        <div class="hint">Wrap optional parts in [ ] so they disappear when empty, for example <code>[{series}/]</code>. Use <code>{sequence:02}</code> for 01, 02. Literal braces are <code>{{ '{{' }}</code> and <code>{{ '}}' }}</code>.</div>
-        <div id="pattern-preview" style="margin-top:10px"></div>
+        <div class="hint">Wrap optional parts in [ ] so they disappear when empty, for example <code>[{series}/]</code>. Use <code>{{ '{sequence:02}' if vertical.id == 'audiobooks' else '{issue:03}' }}</code> for zero padding. Literal braces are <code>{{ '{{' }}</code> and <code>{{ '}}' }}</code>.</div>
+        {% if vertical.id == 'audiobooks' %}<div id="pattern-preview" style="margin-top:10px"></div>{% endif %}
       </div>
-      <label class="check"><input type="checkbox" name="write_opf" {{ 'checked' if v.write_opf }}>
-        <span>Write a metadata.opf next to each book<div class="hint">Gives the app exact title, authors, narrators, series and number. Strongly recommended for Book Orbit.</div></span></label>
-      <label class="check"><input type="checkbox" name="link_cover" {{ 'checked' if v.link_cover }}>
-        <span>Link the cover image as cover.jpg</span></label>
-      <label class="check"><input type="checkbox" name="include_extras" {{ 'checked' if v.include_extras }}>
-        <span>Include companion PDFs and EPUBs</span></label>
+      {% include vertical.options_template %}
     </div>
   </section>
 
@@ -124,7 +124,7 @@
           <span class="ttl">Add confident matches automatically</span>
           <span class="desc">Everything below the threshold, and anything not matched, waits in To review.</span></label>
         <label class="choice"><input type="radio" name="approval_mode" value="manual" {{ 'checked' if v.approval_mode == 'manual' }}>
-          <span class="ttl">Ask me about every book</span>
+          <span class="ttl">Ask me about every {{ vertical.ui.unit }}</span>
           <span class="desc">Nothing goes in until you approve it. Bulk approve makes this quick.</span></label>
       </div>
       <div class="field" style="margin-top:16px; max-width: 460px">
@@ -134,12 +134,12 @@
                  oninput="this.nextElementSibling.value=this.value+'%'">
           <output>{{ v.auto_threshold }}%</output>
         </div>
-        <div class="hint">90% means title, author and usually the book number or length all agree.</div>
+        <div class="hint">{{ vertical.ui.threshold_help }}</div>
       </div>
       <div class="field" style="max-width: 460px">
         <label for="on_source_removed">When a download is deleted</label>
         <select id="on_source_removed" name="on_source_removed">
-          <option value="keep" {{ 'selected' if v.on_source_removed != 'remove' }}>Keep the book in the library (hard links keep the data)</option>
+          <option value="keep" {{ 'selected' if v.on_source_removed != 'remove' }}>{{ vertical.ui.keep_help }}</option>
           <option value="remove" {{ 'selected' if v.on_source_removed == 'remove' }}>Remove it from the library too</option>
         </select>
       </div>

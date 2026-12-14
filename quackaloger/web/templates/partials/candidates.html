@@ -7,7 +7,7 @@
   <img src="{{ c.data.cover_url or '/items/' ~ item.id ~ '/cover' }}" alt="" loading="lazy">
   <div style="min-width:0">
     <div class="t-title" title="{{ s.title }}">{{ s.title }}{% if s.subtitle %} <span class="muted" style="font-weight:400">· {{ s.subtitle }}</span>{% endif %}</div>
-    <div class="t-sub">{{ s.creator }}{% if s.people %} · read by {{ s.people }}{% endif %}</div>
+    <div class="t-sub">{{ s.creator }}{% if s.people %} · {{ vertical.ui.people_prefix if vertical else 'read by' }} {{ s.people }}{% endif %}</div>
     <div class="t-sub">
       {% if s.series %}<span class="t-series">{{ s.series }}</span> · {% endif %}{{ s.year }}{% if s.length %} · {{ s.length }}{% if meta and meta.duration_s %} <span class="faint">(yours: {{ meta.duration_s | duration }})</span>{% endif %}{% endif %}
       · <span class="mono faint">{{ c.external_id }}</span>
@@ -20,6 +20,7 @@
       <span class="chip chip-ok">{% include "icons/check.svg" %}Current match</span>
     {% else %}
     <form method="post" action="/items/{{ item.id }}/use/{{ c.id }}{{ '?back=' ~ back if back }}" class="actions">
+      {% if siblings %}<input type="hidden" name="whole_series" value="1" class="whole-series-mirror">{% endif %}
       <button class="btn btn-sm" name="approve" value="0">Use this</button>
       <button class="btn btn-sm btn-ok" name="approve" value="1" title="Use this match and add to every library">Use and add</button>
     </form>
@@ -28,7 +29,8 @@
 </div>
 {% else %}
 <div class="empty">
-  {% if searched %}<h3>Nothing found</h3><p>Try fewer words, only the title, or paste the ASIN from the book's Audible page.</p>
-  {% else %}<h3>No candidates yet</h3><p>Search above, or paste an ASIN.</p>{% endif %}
+  {% if searched %}<h3>Nothing found</h3><p>{% if vertical and vertical.id == 'comics' %}Try only the series name, or paste the issue's ComicVine link.{% else %}Try fewer words, only the title, or paste the ASIN from the book's Audible page.{% endif %}</p>
+  {% elif vertical and vertical.id == 'comics' and not comicvine_ready %}<h3>No ComicVine key yet</h3><p>Add your ComicVine API key in <a class="link" href="/settings">Settings</a> to look comics up. Until then the file name is used.</p>
+  {% else %}<h3>No candidates yet</h3><p>Search above, or paste {{ 'a ComicVine link' if vertical and vertical.id == 'comics' else 'an ASIN' }}.</p>{% endif %}
 </div>
 {% endfor %}

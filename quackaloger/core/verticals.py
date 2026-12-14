@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Protocol
 
 # ---------------------------------------------------------------------------
@@ -88,19 +89,67 @@ class PresetSpec:
     tokens: list[str] = field(default_factory=list)
 
 
+#: Writes a new file at ``dest`` (a temp path) from the source file ``src``.
+Builder = Callable[[Path, Path], None]
+
+
 @dataclass
 class PlannedFile:
-    """One file the projector should create inside a library."""
+    """One file the projector should create inside a library.
+
+    Exactly one of three kinds:
+
+    * a link (or copy) of ``src_rel``, following the library's link mode,
+    * a small generated file (``content``), such as metadata.opf,
+    * a *built* file: a new file made from ``src_rel`` by ``builder``, for example a
+      comic archive with ComicInfo.xml added. It costs disk space, so verticals only
+      ask for one when a link can't do the job. ``build_key`` changes whenever the
+      result would change (source file or metadata), so unchanged files are kept.
+    """
 
     dest_rel: str                    # relative to the library output root
-    src_rel: str = ""                # relative to the source root (links)
+    src_rel: str = ""                # relative to the source root (links, builds)
     content: bytes | None = None     # generated files (sidecars)
+    builder: Builder | None = None   # built files
+    build_key: str = ""
+    #: Shared by several items in the same folder (a comic series' series.json). Kept while
+    #: any other item still has files in that folder.
+    shared: bool = False
+
+    @property
+    def kind(self) -> str:
+        if self.content is not None:
+            return "generated"
+        if self.builder is not None:
+            return "built"
+        return "link"
 
 
 @dataclass
 class Placement:
     folder_rel: str                  # the item's folder inside the library
     files: list[PlannedFile]
+    #: True when the folder belongs to this item alone (one book per folder). False when
+    #: many items share it (issues in a series folder): then clashes are per file, not per
+    #: folder, and no " (2)" suffix is added.
+    exclusive_folder: bool = True
+
+
+@dataclass
+class CollectionSpec:
+    """The group an item belongs to (see :class:`quackaloger.models.Collection`)."""
+
+    key: str
+    title: str
+    data: dict[str, Any] = field(default_factory=dict)
+
+
+class RetryLater(Exception):
+    """Raised by ``identify`` when a provider can't answer now (rate limit, outage).
+
+    The item stays queued and is tried again on the next scan instead of being
+    marked as failed.
+    """
 
 
 ProgressFn = Callable[[int, int, str], None]
@@ -140,6 +189,21 @@ class Vertical(Protocol):
 
     def plan_placement(self, item: Any, files: Iterable[Any], meta: dict[str, Any],
                        options: dict[str, Any], preset: str) -> Placement: ...
+
+    # Optional hooks (looked up with getattr, so older verticals don't need them):
+    #
+    # collection_for(item, meta) -> CollectionSpec | None
+    #     Group items (comic series). Used for grouped review lists and bulk actions.
+    # extract_cover(source_root, item, files) -> bytes | None
+    #     Cover image from inside the media (embedded art, first comic page).
+    # options_template: str
+    #     Template with the vertical's library options (sidecars ...).
+    # parse_options(form) -> dict
+    #     Read those options from the library form.
+    # validate_options(options, preset) -> dict[str, str]
+    #     Field errors for the library form.
+    # ui: dict[str, str]
+    #     Wording for generic pages (what to call the match box, the id field ...).
 
 
 # ---------------------------------------------------------------------------
