@@ -18,6 +18,12 @@ COPY pyproject.toml README.md ./
 COPY quackaloger ./quackaloger
 RUN pip install . && rm -rf /root/.cache
 
+# Stamped by CI so the UI and /version show exactly which build is running.
+ARG QUACK_COMMIT=""
+ARG QUACK_BUILD_DATE=""
+ENV QUACK_COMMIT=${QUACK_COMMIT} \
+    QUACK_BUILD_DATE=${QUACK_BUILD_DATE}
+
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
 
