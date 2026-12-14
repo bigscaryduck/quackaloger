@@ -48,6 +48,7 @@
     {% block content %}{% endblock %}
   </main>
 </div>
+<dialog id="modal" aria-labelledby="modal-title"><div id="modal-body"></div></dialog>
 <div id="toasts" aria-live="polite">
   {% if flash %}<div class="toast toast-{{ flash.kind }}">{{ flash.message }}</div>{% endif %}
 </div>

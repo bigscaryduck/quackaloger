@@ -122,6 +122,20 @@
     lastDone = done;
   });
 
+  // ---- Modal ---------------------------------------------------------------
+  // Anything loaded into #modal-body (hx-target="#modal-body") opens the dialog.
+  document.addEventListener("htmx:afterSwap", function (e) {
+    if (e.target && e.target.id === "modal-body") {
+      var m = document.getElementById("modal");
+      if (m && !m.open) m.showModal();
+    }
+  });
+  document.addEventListener("click", function (e) {
+    var m = document.getElementById("modal");
+    if (!m || !m.open) return;
+    if (e.target.closest("[data-close-modal]") || e.target === m) m.close();
+  });
+
   // Keyboard: "/" focuses search.
   document.addEventListener("keydown", function (e) {
     if (e.key === "/" && !/input|textarea|select/i.test(document.activeElement.tagName)) {

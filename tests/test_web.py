@@ -131,3 +131,31 @@ def test_job_bar_reports_finished_jobs_for_live_refresh(client, env):
         s.commit()
     live = client.get("/activity/live")
     assert 'data-last-job-done="1"' in live.text
+
+
+def test_review_shows_original_files_and_tag_modal(client, env, fake_audible):  # noqa: F811
+    build_downloads(env["downloads"])
+    r = client.post("/libraries", data={
+        "vertical": "audiobooks", "name": "Orbit", "new_source_path": str(env["downloads"]),
+        "preset": "bookorbit", "output_path": str(env["media"] / "orbit"), "link_mode": "hardlink",
+        "approval_mode": "manual", "auto_threshold": "90", "pattern": "", "write_opf": "on",
+        "on_source_removed": "keep",
+    }, follow_redirects=False)
+    assert r.status_code == 303, r.text
+    _wait_jobs()
+    with session_scope() as s:
+        lib = s.exec(select(Library)).one()
+        item = s.exec(select(Item).where(Item.title == "The Final Empire")).one()
+
+    page = client.get(f"/libraries/{lib.id}?tab=review")
+    assert ">Original<" in page.text and "Goes to" not in page.text
+    assert item.source_rel in page.text
+    assert f'hx-get="/items/{item.id}/original"' in page.text
+
+    modal = client.get(f"/items/{item.id}/original")
+    assert modal.status_code == 200
+    assert "What Quackaloger read" in modal.text
+    assert "TALB" in modal.text  # raw tag keys are shown
+    assert "Length" in modal.text
+
+    assert "Library folder" in client.get(f"/libraries/{lib.id}?tab=library").text

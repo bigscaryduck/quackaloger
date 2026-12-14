@@ -18,7 +18,7 @@ from quackaloger.core.verticals import (
     register,
 )
 from quackaloger.verticals.audiobooks import identify as ident
-from quackaloger.verticals.audiobooks import providers, scanner, sidecars
+from quackaloger.verticals.audiobooks import providers, scanner, sidecars, tags
 
 TOKENS = ["author", "authors", "title", "subtitle", "series", "sequence", "narrator", "year", "asin", "publisher"]
 
@@ -212,6 +212,9 @@ class AudiobooksVertical:
             c.score, why = ident.score(self.effective_for_matching(item), c)
             c.data["why"] = why
         return c
+
+    def file_details(self, path: str) -> dict[str, Any]:
+        return tags.raw(path)
 
     def effective_for_matching(self, item: Any) -> dict[str, Any]:
         """What we know locally, ignoring any previous provider match."""

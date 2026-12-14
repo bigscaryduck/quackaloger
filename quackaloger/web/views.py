@@ -68,6 +68,11 @@ class Row:
     target: str = ""
     target_error: str = ""
     issues: list[str] = field(default_factory=list)
+    media: list[ItemFile] = field(default_factory=list)
+
+
+#: Tabs that show where a book came from ("Original") rather than where it goes.
+ORIGINAL_TABS = ("review", "downloading", "ignored")
 
 
 def library_rows(session: Session, lib: Library, tab: str, q: str = "", limit: int = 60,
@@ -88,10 +93,19 @@ def library_rows(session: Session, lib: Library, tab: str, q: str = "", limit: i
     else:
         query = query.order_by(Item.updated_at.desc())
     rows = []
-    for entry, item in session.exec(query.offset(offset).limit(limit)).all():
+    page = session.exec(query.offset(offset).limit(limit)).all()
+    media: dict[int, list[ItemFile]] = {}
+    if tab in ORIGINAL_TABS and page:
+        for f in session.exec(select(ItemFile).where(ItemFile.item_id.in_([i.id for _, i in page]),
+                                                     ItemFile.role == "media").order_by(ItemFile.position)):
+            media.setdefault(f.item_id, []).append(f)
+    for entry, item in page:
         meta = vertical.effective(item)
-        row = Row(item=item, entry=entry, display=vertical.display(meta), meta=meta)
-        if entry.target_rel:
+        row = Row(item=item, entry=entry, display=vertical.display(meta), meta=meta,
+                  media=media.get(item.id, []))
+        if tab in ORIGINAL_TABS:
+            pass  # the target folder isn't shown here; skip planning it
+        elif entry.target_rel:
             row.target = entry.target_rel
         elif item.status not in (ItemStatus.WAITING, ItemStatus.MISSING):
             try:

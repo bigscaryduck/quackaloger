@@ -141,6 +141,11 @@ class Vertical(Protocol):
     def plan_placement(self, item: Any, files: Iterable[Any], meta: dict[str, Any],
                        options: dict[str, Any], preset: str) -> Placement: ...
 
+    def file_details(self, path: str) -> dict[str, Any]:
+        """Raw metadata of one source file for the "Original" view:
+        ``{"info": {label: value}, "tags": [(key, value)], "error": str?}``."""
+        ...
+
 
 # ---------------------------------------------------------------------------
 # Registry

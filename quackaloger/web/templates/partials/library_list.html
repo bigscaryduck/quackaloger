@@ -1,4 +1,5 @@
 {% from "_macros.html" import conf %}
+{% set original = tab in ('review', 'downloading', 'ignored') %}
 <div id="item-list" data-live>
 <form method="post" action="/libraries/{{ lib.id }}/bulk" id="bulk-form">
   <input type="hidden" name="tab" value="{{ tab }}">
@@ -20,7 +21,7 @@
       <span></span>
       <span>{{ vertical.item_noun | capitalize }}</span>
       <span>Match</span>
-      <span>Goes to</span>
+      <span>{{ 'Original' if original else 'Library folder' }}</span>
       <span></span>
     </div>
     {% for r in rows %}
@@ -51,10 +52,25 @@
         {% elif r.item.status == 'missing' %}<span class="chip chip-danger">Source removed</span>
         {% else %}<span class="chip chip-danger">Lookup failed</span>{% endif %}
       </div>
+      {% if original %}
+      <div class="col-target original">
+        <div class="orig-text" title="{{ source.path if source }}/{{ r.item.source_rel }}">
+          <div class="target">{% include "icons/folder.svg" %}<span>{{ r.item.source_rel }}</span></div>
+          {% if r.media %}
+          {% set first = r.media[0].rel_path.split('/')[-1] %}
+          <div class="orig-file" title="{{ r.media | map(attribute='rel_path') | join('\n') }}">{{ first }}{% if r.media | length > 1 %} <span class="faint">+{{ r.media | length - 1 }} more</span>{% endif %}</div>
+          {% endif %}
+        </div>
+        <button type="button" class="btn btn-sm" title="Show the original files' tags"
+                aria-label="Show original file tags for {{ r.display.title }}"
+                hx-get="/items/{{ r.item.id }}/original" hx-target="#modal-body" hx-swap="innerHTML">{% include "icons/tag.svg" %}<span>Tags</span></button>
+      </div>
+      {% else %}
       <div class="col-target target" title="{{ lib.output_path }}/{{ r.target }}">
         {% if r.target_error %}<span class="error-text">{{ r.target_error }}</span>
         {% elif r.target %}{% include "icons/folder.svg" %}<span>{{ r.target }}</span>{% endif %}
       </div>
+      {% endif %}
       <div class="row-actions">
         {% if tab == 'review' %}
         <button type="button" class="btn btn-ok btn-sm" hx-post="/libraries/{{ lib.id }}/items/{{ r.item.id }}/approve"
