@@ -133,3 +133,19 @@ def test_dotted_scene_names_and_author_in_folder():
     s, why = score(local, cand)
     assert s >= 0.85
     assert any("folder name" in w for w in why)
+
+
+def test_access_log_hides_polling_requests():
+    import logging
+
+    from quackaloger.web.app import _QuietAccessFilter
+
+    f = _QuietAccessFilter()
+
+    def rec(path):
+        return logging.LogRecord("uvicorn.access", logging.INFO, "", 0, '%s - "%s %s HTTP/%s" %d',
+                                 ("1.2.3.4", "GET", path, "1.1", 200), None)
+
+    assert not f.filter(rec("/activity/live"))
+    assert not f.filter(rec("/healthz"))
+    assert f.filter(rec("/libraries/1"))
