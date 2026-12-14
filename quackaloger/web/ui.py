@@ -112,6 +112,11 @@ def render(request: Request, template: str, ctx: dict[str, Any], session: Sessio
     data = {"request": request, **ctx}
     if session is not None and not request.headers.get("HX-Request"):
         data.update(nav_context(session))
+    if session is not None and "ai_ready" not in data:
+        from quackaloger import ai
+        from quackaloger.core import prefs as prefs_mod
+
+        data["ai_ready"] = ai.configured(prefs_mod.get_all(session))
     flash = request.cookies.get(FLASH_COOKIE)
     if flash and "flash" not in data:
         try:

@@ -216,3 +216,29 @@ def submit_identify(item_ids: list[int], title: str) -> int:
         return f"Re-identified {len(item_ids)}"
 
     return runner.submit("identify", title, fn)
+
+
+def submit_ask_ai(item_ids: list[int], title: str) -> int:
+    """Ask the AI helper about each item, then match again with its hints."""
+    from quackaloger.core import pipeline
+    from quackaloger.core import prefs as prefs_mod
+    from quackaloger.models import Item
+
+    def fn(session: Session, ctx: JobContext) -> str:
+        prefs = prefs_mod.get_all(session)
+        asked = 0
+        for i, iid in enumerate(item_ids, start=1):
+            item = session.get(Item, iid)
+            if not item:
+                continue
+            ctx.progress(i, len(item_ids), item.title)
+            if pipeline.ask_ai(session, item, prefs):
+                asked += 1
+            pipeline.identify_item(session, item, prefs, use_ai=False)
+            pipeline.ensure_entries(session, item)
+            session.commit()
+            pipeline.resync_item(session, item)
+        failed = len(item_ids) - asked
+        return f"Asked AI about {asked}" + (f", {failed} failed (see Activity)" if failed else "")
+
+    return runner.submit("identify", title, fn)

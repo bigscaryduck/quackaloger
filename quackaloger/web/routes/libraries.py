@@ -160,7 +160,7 @@ def view_library(request: Request, lib_id: int, tab: str = "", q: str = "", page
            "jobs": views.active_jobs(session), "nav_active": lib.id, "page_name": "library",
            "comicvine_ready": _comicvine_ready(session)}
     if is_htmx(request) and request.headers.get("HX-Target") == "item-list":
-        return render(request, "partials/library_list.html", ctx)
+        return render(request, "partials/library_list.html", ctx, session)
     return render(request, "library.html", ctx, session)
 
 
@@ -245,6 +245,15 @@ async def bulk(request: Request, lib_id: int, session: Session = Depends(get_ses
         jobs.submit_identify(ids, f"Look up {len(ids)} again in {lib.name}")
         return redirect(f"/libraries/{lib.id}?tab={form.get('tab', '')}&q={form.get('q', '')}",
                         f"Looking up {len(ids)} again. The list updates when it's done.")
+    if action == "ask_ai" and ids:
+        from quackaloger import ai
+        from quackaloger.core import prefs as prefs_mod
+
+        if not ai.configured(prefs_mod.get_all(session)):
+            return redirect("/settings#ai", "Add an AI API key in Settings first.", "warn")
+        jobs.submit_ask_ai(ids, f"Ask AI about {len(ids)} in {lib.name}")
+        return redirect(f"/libraries/{lib.id}?tab={form.get('tab', '')}&q={form.get('q', '')}",
+                        f"Asking the AI helper about {len(ids)}. The list updates when it's done.")
     state = {"approve": EntryState.APPROVED, "ignore": EntryState.IGNORED, "pending": EntryState.PENDING}.get(action)
     if not state or not ids:
         return redirect(f"/libraries/{lib.id}", "Select at least one item first.", "warn")

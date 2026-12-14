@@ -214,6 +214,12 @@ class Vertical(Protocol):
     # ui: dict[str, str]
     #     Wording for generic pages (what to call the match box, the id field ...).
 
+    # Optional: ``ai_guess(item, files, source_root, provider) -> dict``. Build a text-only
+    # description of the item, call ``provider.extract(system, prompt, schema)`` and return
+    # metadata hints. The pipeline stores them as ``item.detected["ai"]``; the vertical lays
+    # them over detected metadata in ``effective``/matching. A hint dict may also carry
+    # ``several_books`` (suggest a split), ``confidence`` and ``reasoning`` for the UI.
+
 
 # ---------------------------------------------------------------------------
 # Registry

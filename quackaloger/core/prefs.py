@@ -19,6 +19,17 @@ DEFAULTS: dict[str, Any] = {
     "watch_debounce_seconds": 20,
     #: ComicVine API key (comics). QUACK_COMICVINE_API_KEY works too.
     "comicvine_api_key": "",
+    # -- AI helper (off by default) --
+    #: Ask the AI automatically when the best match scores below ``ai_threshold``.
+    "ai_enabled": False,
+    "ai_provider": "claude",
+    #: Saved key. Empty means use the provider's environment variable, if any.
+    "ai_api_key": "",
+    "ai_model": "claude-opus-5-5",
+    "ai_threshold": 0.75,
+    #: Most AI calls per day (0 = no limit). Protects against surprise bills on big first scans.
+    "ai_daily_limit": 200,
+    "ai_usage": {},
 }
 
 

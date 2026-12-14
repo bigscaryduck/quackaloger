@@ -306,6 +306,17 @@ def reidentify(request: Request, item_id: int, session: Session = Depends(get_se
     return redirect(f"/items/{item.id}", "Looking it up again. This page updates when it's done.")
 
 
+@router.post("/{item_id}/ask-ai")
+def ask_ai(request: Request, item_id: int, session: Session = Depends(get_session)):
+    from quackaloger import ai
+
+    item = _item(session, item_id)
+    if not ai.configured(prefs_mod.get_all(session)):
+        return redirect("/settings#ai", "Add an AI API key in Settings first.", "warn")
+    jobs.submit_ask_ai([item.id], f"Ask AI: {item.title}")
+    return redirect(_back(request, item), "Asking the AI helper. This page updates when it's done.")
+
+
 @router.get("/{item_id}/cover")
 def cover(item_id: int, session: Session = Depends(get_session)):
     item = session.get(Item, item_id)
