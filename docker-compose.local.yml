@@ -1,0 +1,21 @@
+# Local test build from source (Windows/macOS/Linux with Docker Desktop).
+#   docker compose -f docker-compose.local.yml up -d --build
+# Then open http://localhost:8080
+#
+# /data must be ONE folder holding both downloads and library outputs.
+# On Windows keep it inside WSL (for example \\wsl$\Ubuntu\home\you\quack-data,
+# which is /home/you/quack-data in WSL) so hard links work and scans are fast.
+services:
+  quackaloger:
+    build: .
+    image: quackaloger:local
+    container_name: quackaloger-test
+    ports:
+      - "8080:8080"
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - UMASK=002
+    volumes:
+      - ./_config:/config
+      - ${QUACK_DATA:-./_data}:/data

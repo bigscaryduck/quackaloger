@@ -56,6 +56,25 @@ services:
 
 There is no login screen. Keep it on your LAN or behind your reverse proxy.
 
+## Try it locally (Windows with Docker Desktop)
+
+Build from source with `docker-compose.local.yml`. Keep the test data inside WSL
+(not on `C:\`), because hard links and file watching are unreliable across the
+Windows to Linux file share. The library setup page tests links and tells you if
+they don't work.
+
+```bash
+# in an Ubuntu (WSL) terminal
+git clone -b claude/project-thread-j9e0o3 https://github.com/bigscaryduck/quackaloger.git
+cd quackaloger
+mkdir -p ~/quack-data/downloads/audiobooks ~/quack-data/media
+cp -r "/mnt/c/Users/<you>/Audiobooks/Some Book" ~/quack-data/downloads/audiobooks/
+QUACK_DATA=~/quack-data docker compose -f docker-compose.local.yml up -d --build
+```
+
+Open http://localhost:8080. Use `/data/downloads/audiobooks` as the download folder and
+`/data/media/audiobooks_abs` or `/data/media/audiobooks_orbit` as outputs.
+
 ## How a book moves through Quackaloger
 
 1. **Watch.** Each download folder is watched (polling, which works on Unraid's FUSE
