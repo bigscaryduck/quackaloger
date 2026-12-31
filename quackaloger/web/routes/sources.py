@@ -6,9 +6,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import func
 from sqlmodel import Session, select
 
-from quackaloger.core import jobs
+from quackaloger.core import jobs, pipeline
 from quackaloger.db import get_session
-from quackaloger.models import Candidate, Item, ItemFile, Library, LibraryEntry, Source
+from quackaloger.models import Item, Library, Source
+from quackaloger.web import views
 from quackaloger.web.ui import redirect, render
 
 router = APIRouter(prefix="/sources")
@@ -24,12 +25,13 @@ def _reload_watchers() -> None:
 @router.get("")
 def list_sources(request: Request, session: Session = Depends(get_session)):
     rows = []
+    scanning = {j.source_id for j in views.active_jobs(session)}
     for src in session.exec(select(Source).order_by(Source.name)).all():
         counts = dict(session.exec(select(Item.status, func.count()).where(Item.source_id == src.id)
                                    .group_by(Item.status)).all())
         libs = session.exec(select(Library).where(Library.source_id == src.id)).all()
         rows.append({"src": src, "counts": counts, "total": sum(counts.values()), "libs": libs,
-                     "exists": Path(src.path).is_dir()})
+                     "exists": Path(src.path).is_dir(), "scanning": src.id in scanning})
     return render(request, "sources.html", {"rows": rows, "page": "sources"}, session)
 
 
@@ -77,6 +79,16 @@ def scan(request: Request, source_id: int, session: Session = Depends(get_sessio
     return redirect(request.headers.get("referer") or "/sources", f"Scanning {src.name}.")
 
 
+@router.post("/{source_id}/stop")
+def stop(source_id: int, session: Session = Depends(get_session)):
+    src = session.get(Source, source_id)
+    if not src:
+        raise HTTPException(404)
+    if not jobs.runner.cancel_source(source_id):
+        return redirect("/sources", f"Nothing is running for {src.name}.")
+    return redirect("/sources", f"Stopping the scan of {src.name}.")
+
+
 @router.post("/{source_id}/delete")
 def delete(source_id: int, session: Session = Depends(get_session)):
     src = session.get(Source, source_id)
@@ -84,12 +96,10 @@ def delete(source_id: int, session: Session = Depends(get_session)):
         raise HTTPException(404)
     if session.exec(select(Library).where(Library.source_id == src.id)).first():
         return redirect("/sources", "Delete the libraries that use this folder first.", "warn")
-    for item in session.exec(select(Item).where(Item.source_id == src.id)).all():
-        for model in (ItemFile, Candidate, LibraryEntry):
-            for row in session.exec(select(model).where(model.item_id == item.id)).all():
-                session.delete(row)
-        session.delete(item)
-    session.delete(src)
-    session.commit()
+    with jobs.runner.hold_source(source_id) as idle:
+        if not idle:
+            return redirect("/sources", f"The scan of {src.name} is still stopping. "
+                                        "Press Remove again in a moment.", "warn")
+        pipeline.delete_source(session, src)
     _reload_watchers()
-    return redirect("/sources", "Removed. Nothing on disk was touched.")
+    return redirect("/sources", f"Removed {src.name}. Nothing on disk was touched.")

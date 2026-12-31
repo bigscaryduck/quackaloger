@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Request
+from fastapi.responses import HTMLResponse
 from sqlmodel import Session, select
 
+from quackaloger.core.jobs import runner
 from quackaloger.db import get_session
 from quackaloger.models import Job
 from quackaloger.web import views
-from quackaloger.web.ui import render
+from quackaloger.web.ui import is_htmx, redirect, render, toast
 
 router = APIRouter(prefix="/activity")
 
@@ -23,6 +25,14 @@ def live(request: Request, session: Session = Depends(get_session)):
     """Polled by the job bar in the page header."""
     return render(request, "partials/jobbar.html", {"active_jobs": views.active_jobs(session),
                                                         "last_job_done": views.last_finished_job(session)})
+
+
+@router.post("/jobs/{job_id}/stop")
+def stop_job(request: Request, job_id: int):
+    msg = "Stopping." if runner.cancel(job_id) else "That job has already finished."
+    if is_htmx(request):
+        return toast(HTMLResponse(""), msg, jobs_started=True)
+    return redirect("/activity", msg)
 
 
 @router.get("/jobs/{job_id}")

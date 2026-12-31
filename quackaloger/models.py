@@ -76,6 +76,7 @@ class JobStatus(StrEnum):
     RUNNING = "running"
     DONE = "done"
     FAILED = "failed"
+    CANCELLED = "cancelled"      # stopped by the user
 
 
 # ---------------------------------------------------------------------------

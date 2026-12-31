@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import time
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
@@ -305,8 +306,13 @@ def sync_library(session: Session, library: Library, item_ids: set[int] | None =
     rows = session.exec(q).all()
     if item_ids is not None:
         rows = [r for r in rows if r[1].id in item_ids]
+    reported = 0.0
     for i, (entry, item) in enumerate(rows, start=1):
-        if progress:
+        if progress and (i == len(rows) or time.monotonic() - reported >= 0.5):
+            # Save first: progress is written through another connection, and it raises when
+            # the job is stopped, which must not lose the record of files already created.
+            session.commit()
+            reported = time.monotonic()
             progress(i, len(rows), item.title)
         r = sync_entry(session, library, entry, item, source)
         total.created += r.created

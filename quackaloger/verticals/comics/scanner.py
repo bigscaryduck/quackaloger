@@ -23,8 +23,10 @@ _cache: dict[tuple[str, int, int], dict[str, Any]] = {}
 _cache_lock = threading.Lock()
 
 
-def _walk(root: Path):
+def _walk(root: Path, progress: ProgressFn | None = None):
     for dirpath, dirnames, filenames in os.walk(root):
+        if progress:
+            progress(0, 0, f"Looking in {os.path.basename(dirpath)}")
         dirnames[:] = sorted(d for d in dirnames if not d.startswith((".", "@eaDir", "#recycle")))
         for name in sorted(filenames):
             if name.startswith("."):
@@ -85,7 +87,7 @@ def scan(source_root: str, progress: ProgressFn | None = None) -> list[ScannedIt
     root = Path(source_root)
     if not root.is_dir():
         return []
-    paths = [p for p in _walk(root) if p.suffix.lower() in CBX | PLAIN]
+    paths = [p for p in _walk(root, progress) if p.suffix.lower() in CBX | PLAIN]
     items: list[ScannedItem] = []
     for i, path in enumerate(paths, start=1):
         rel = path.relative_to(root).as_posix()
