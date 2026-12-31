@@ -103,7 +103,7 @@ def nav_context(session: Session) -> dict[str, Any]:
         "verticals": all_verticals(),
         "active_jobs": list(session.exec(select(Job).where(Job.status.in_(["queued", "running"]))
                                          .order_by(Job.id)).all()),
-        "last_job_done": session.exec(select(func.max(Job.id)).where(Job.status.in_(["done", "failed"]))).one() or 0,
+        "last_job_done": session.exec(select(func.max(Job.id)).where(Job.status.in_(["done", "failed", "cancelled"]))).one() or 0,
     }
 
 

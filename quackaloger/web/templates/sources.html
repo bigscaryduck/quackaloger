@@ -11,9 +11,10 @@
   <section class="card">
     <div class="card-head">
       <div style="min-width:0"><h2>{{ r.src.name }}</h2><div class="mono muted small">{{ r.src.path }}</div></div>
-      <div class="actions">
+      <div class="actions" id="source-actions-{{ r.src.id }}" data-live>
         {% if not r.exists %}<span class="chip chip-danger">{% include "icons/alert.svg" %}Folder not found</span>{% endif %}
-        <form method="post" action="/sources/{{ r.src.id }}/scan"><button class="btn btn-sm">{% include "icons/refresh.svg" %}Scan now</button></form>
+        {% if r.scanning %}<form method="post" action="/sources/{{ r.src.id }}/stop"><button class="btn btn-sm">{% include "icons/x.svg" %}Stop scan</button></form>
+        {% else %}<form method="post" action="/sources/{{ r.src.id }}/scan"><button class="btn btn-sm">{% include "icons/refresh.svg" %}Scan now</button></form>{% endif %}
       </div>
     </div>
     <div class="card-body grid grid-2">

@@ -13,6 +13,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
+from sqlalchemy import delete, update
 from sqlmodel import Session, select
 
 from quackaloger.core import events, linker, projector
@@ -23,9 +24,11 @@ from quackaloger.models import (
     Candidate,
     Collection,
     EntryState,
+    Event,
     Item,
     ItemFile,
     ItemStatus,
+    Job,
     Library,
     LibraryEntry,
     LinkRecord,
@@ -37,6 +40,8 @@ log = logging.getLogger(__name__)
 
 Progress = Callable[[int, int, str], None]
 Logger = Callable[[str], None]
+#: Raises when the user stopped the job. Safe to call inside a write transaction.
+Check = Callable[[], None]
 
 
 def _noop_progress(i: int, total: int, msg: str) -> None:  # pragma: no cover
@@ -108,10 +113,11 @@ def libraries_for_source(session: Session, source_id: int) -> list[Library]:
 # ---------------------------------------------------------------------------
 
 def scan_source(session: Session, source: Source, progress: Progress | None = None,
-                say: Logger | None = None) -> dict[str, Any]:
+                say: Logger | None = None, check: Check | None = None) -> dict[str, Any]:
     """Walk the source, upsert items. Returns ids of items that need identification."""
     progress = progress or _noop_progress
     say = say or (lambda m: None)
+    check = check or (lambda: None)
     vertical = get_vertical(source.vertical)
     prefs = prefs_mod.get_all(session)
     settle = float(prefs.get("settle_seconds", 120))
@@ -127,6 +133,7 @@ def scan_source(session: Session, source: Source, progress: Progress | None = No
     now = time.time()
 
     for s in scanned:
+        check()
         seen.add(s.key)
         item = existing.get(s.key)
         settling = bool(s.detected.get("incomplete")) or (now - s.newest_mtime) < settle
@@ -223,6 +230,7 @@ def identify_item(session: Session, item: Item, prefs: dict[str, Any] | None = N
             and not (item.detected or {}).get("ai")
             and (best is None or best.score < float(prefs.get("ai_threshold", 0.75)))):
         if ask_ai(session, item, prefs):
+            session.commit()  # don't hold the write lock during the next lookup
             _identify_once(session, item, prefs)
 
 
@@ -394,10 +402,11 @@ def save_overrides(session: Session, item: Item, values: dict[str, Any]) -> None
 # ---------------------------------------------------------------------------
 
 def process_source(session: Session, source: Source, progress: Progress | None = None,
-                   say: Logger | None = None) -> dict[str, Any]:
+                   say: Logger | None = None, check: Check | None = None) -> dict[str, Any]:
     """Scan, identify what's new, decide, and sync every library of the source."""
     say = say or (lambda m: None)
-    result = scan_source(session, source, progress, say)
+    check = check or (lambda: None)
+    result = scan_source(session, source, progress, say, check)
     prefs = prefs_mod.get_all(session)
     ids = result["to_identify"]
     if ids:
@@ -411,14 +420,34 @@ def process_source(session: Session, source: Source, progress: Progress | None =
 
     libs = libraries_for_source(session, source.id)
     for item in session.exec(select(Item).where(Item.source_id == source.id)).all():
+        check()
         ensure_entries(session, item, libs)
     session.commit()
 
     for lib in libs:
-        r = projector.sync_library(session, lib)
+        r = projector.sync_library(session, lib, progress=progress)
         if r.created or r.removed or r.errors:
             say(f"{lib.name}: {r.created} files linked, {r.removed} removed, {len(r.errors)} problems")
     return result
+
+
+def delete_source(session: Session, source: Source) -> None:
+    """Forget a source and everything found in it. Nothing on disk is touched.
+
+    The caller makes sure no library uses it and no job is working on it.
+    """
+    items = select(Item.id).where(Item.source_id == source.id).scalar_subquery()
+    # Children first: the tables have foreign keys but no ORM relationships.
+    for model in (ItemFile, Candidate, LinkRecord, LibraryEntry):
+        session.exec(delete(model).where(model.item_id.in_(items)))
+    # History stays, but SQLite reuses ids, so it must not point at whatever comes next.
+    session.exec(update(Event).where(Event.item_id.in_(items)).values(item_id=None))
+    session.exec(update(Event).where(Event.source_id == source.id).values(source_id=None))
+    session.exec(update(Job).where(Job.source_id == source.id).values(source_id=None))
+    for model in (Item, Collection):
+        session.exec(delete(model).where(model.source_id == source.id))
+    session.exec(delete(Source).where(Source.id == source.id))
+    session.commit()
 
 
 # ---------------------------------------------------------------------------

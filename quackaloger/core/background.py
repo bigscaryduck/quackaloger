@@ -14,13 +14,14 @@ import threading
 from datetime import UTC, datetime, timedelta
 
 from apscheduler.schedulers.background import BackgroundScheduler
+from sqlalchemy import func
 from sqlmodel import select
 
 from quackaloger.config import get_settings
 from quackaloger.core import jobs
 from quackaloger.core import prefs as prefs_mod
 from quackaloger.db import session_scope
-from quackaloger.models import Item, ItemStatus, Source
+from quackaloger.models import Item, ItemStatus, Job, JobStatus, Source
 
 log = logging.getLogger(__name__)
 
@@ -93,9 +94,11 @@ class Background:
             prefs = prefs_mod.get_all(s)
             settle = int(prefs.get("settle_seconds", 120))
             for src in s.exec(select(Source).where(Source.enabled == True)).all():  # noqa: E712
-                last = src.last_scan_at
-                if last is not None and last.tzinfo is None:
-                    last = last.replace(tzinfo=UTC)
+                # A scan the user stopped counts, or it would be back within a minute.
+                stopped = s.exec(select(func.max(Job.finished_at)).where(
+                    Job.source_id == src.id, Job.kind == "scan", Job.status == JobStatus.CANCELLED)).one()
+                times = [t if t.tzinfo else t.replace(tzinfo=UTC) for t in (src.last_scan_at, stopped) if t]
+                last = max(times, default=None)
                 due = src.scan_interval_minutes > 0 and (last is None or now - last >= timedelta(minutes=src.scan_interval_minutes))
                 waiting = s.exec(select(Item.id).where(Item.source_id == src.id, Item.status == ItemStatus.WAITING)).first()
                 recheck = waiting is not None and last is not None and now - last >= timedelta(seconds=settle)

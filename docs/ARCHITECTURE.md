@@ -81,6 +81,14 @@ Job, Event, Preference, ProviderCache
 User actions (approve, ignore, pick a match, edit fields) call the same functions and
 resync only the affected entries.
 
+## Stopping jobs
+
+`jobs.runner.cancel(job_id)` drops a queued job and flags a running one, which ends at its next
+checkpoint (`ctx.progress` or `ctx.check`) with status `cancelled`. Long loops, including a
+vertical's `scan`, must reach a checkpoint often. `ctx.progress` writes through its own database
+connection, so never call it with uncommitted changes; use `ctx.check` there. Removing a source
+runs inside `runner.hold_source`, so no scan can write to it at the same time.
+
 ## Adding a vertical
 
 1. Create `quackaloger/verticals/<name>/__init__.py` with a class implementing

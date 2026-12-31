@@ -14,6 +14,8 @@
     <span class="small muted nowrap">{{ job.progress }} / {{ job.total }}</span>
     <span class="progress"><i style="width: {{ (100 * job.progress / job.total) | round | int }}%"></i></span>
     {% endif %}
+    <form method="post" action="/activity/jobs/{{ job.id }}/stop" hx-post="/activity/jobs/{{ job.id }}/stop" hx-swap="none">
+      <button class="btn btn-sm" aria-label="Stop {{ job.title }}">{% include "icons/x.svg" %}Stop</button></form>
   </div>
   {% endfor %}
 </div>

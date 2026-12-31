@@ -20,7 +20,7 @@
       <tr><td>
         <div class="row" style="justify-content:space-between">
           <b>{{ j.title }}</b>
-          {% if j.status == 'done' %}<span class="chip chip-ok">Done</span>{% elif j.status == 'failed' %}<span class="chip chip-danger">Failed</span>
+          {% if j.status == 'done' %}<span class="chip chip-ok">Done</span>{% elif j.status == 'failed' %}<span class="chip chip-danger">Failed</span>{% elif j.status == 'cancelled' %}<span class="chip">Stopped</span>
           {% elif j.status == 'running' %}<span class="chip chip-info">Running</span>{% else %}<span class="chip">Queued</span>{% endif %}
         </div>
         <div class="muted small">{{ j.message }} · {{ j.created_at | ago }}</div>

@@ -38,9 +38,11 @@ def _natural_key(s: str):
     return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", s)]
 
 
-def _walk(root: Path) -> dict[str, _Folder]:
+def _walk(root: Path, progress: ProgressFn | None = None) -> dict[str, _Folder]:
     folders: dict[str, _Folder] = {}
     for dirpath, dirnames, filenames in os.walk(root):
+        if progress:
+            progress(0, 0, f"Looking in {os.path.basename(dirpath)}")
         dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and d not in parsing.IGNORED_DIRS
                              and d.lower() not in parsing.IGNORED_DIRS)
         rel = os.path.relpath(dirpath, root)
@@ -163,7 +165,7 @@ def scan(source_root: str, progress: ProgressFn | None = None,
     """Find books under *source_root*. *layout* holds manual split/merge fixes by folder."""
     layout = layout or {}
     root = Path(source_root)
-    folders = _walk(root)
+    folders = _walk(root, progress)
 
     # 1) Decide the book folder for every folder with audio (disc roll-up).
     book_folders: dict[str, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
@@ -187,10 +189,12 @@ def scan(source_root: str, progress: ProgressFn | None = None,
     items: list[ScannedItem] = []
     total = len(book_folders)
     for idx, (book_rel, by_disc) in enumerate(sorted(book_folders.items()), start=1):
-        if progress:
-            progress(idx, total, book_rel or "(source root)")
         all_audio = [a for files in by_disc.values() for a in files]
-        meta = {a: tags.read(str(root / a)) for a in all_audio}
+        meta = {}
+        for a in all_audio:
+            if progress:
+                progress(idx, total, book_rel or "(source root)")
+            meta[a] = tags.read(str(root / a))
 
         # 2) Split multi-book folders (never when disc folders are involved),
         #    unless the user fixed this folder by hand.
